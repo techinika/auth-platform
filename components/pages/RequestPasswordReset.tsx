@@ -14,7 +14,7 @@ const RequestPassReset = () => {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
-  const handleResetRequest = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleResetRequest = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setLoading(true);
     setMessage("");
@@ -26,13 +26,32 @@ const RequestPassReset = () => {
       return;
     }
 
-    setTimeout(() => {
-      setLoading(false);
+    try {
+      const res = await fetch("/api/auth/reset", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ email }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.error || "Unable to send reset email.");
+        setLoading(false);
+        return;
+      }
+
       setMessage(
         `If an account exists for ${email}, a password reset link has been sent. Please check your inbox and spam folder.`
       );
       setEmail("");
-    }, 2000);
+    } catch (err) {
+      setError("Something went wrong. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (

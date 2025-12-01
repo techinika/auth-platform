@@ -68,31 +68,49 @@ const RegisterPage = () => {
     setError("");
   };
 
-  const handleSubmit = (e: { preventDefault: () => void }) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setLoading(true);
 
     if (formData.password !== formData.confirmPassword) {
       setError("Password and Confirm Password must match.");
+      setLoading(false);
       return;
     }
 
     if (joinAs === "author" && !formData.externalLink) {
-      setError(
-        "As an Author, you must provide a link to your previous work for review."
-      );
+      setError("As an Author, you must provide a link to your previous work.");
+      setLoading(false);
       return;
     }
 
-    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...formData,
+          role: joinAs,
+        }),
+      });
 
-    console.log("Registering user with role:", joinAs, formData);
-    setTimeout(() => {
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.error || "Something went wrong.");
+        setLoading(false);
+        return;
+      }
+
+      alert("Account created successfully!");
+      window.location.href = "/";
+    } catch (err) {
+      console.error(err);
+      setError("Server error.");
+    } finally {
       setLoading(false);
-      alert(
-        `Registration successful! Role: ${joinAs.toUpperCase()}. You will now be redirected.`
-      );
-    }, 2000);
+    }
   };
 
   const passwordValidation = useMemo(() => {
@@ -412,7 +430,7 @@ const RegisterPage = () => {
                 <div className="mt-6 p-4 bg-blue-50 border-l-4 border-blue-500 text-blue-800 rounded-lg">
                   <p className="font-semibold text-sm">Company Creation</p>
                   <p className="text-xs">
-                    As a **Company Admin**, you will be prompted to create your
+                    As a Company Admin, you will be prompted to create your
                     company profile and organization details immediately after
                     successful registration.
                   </p>

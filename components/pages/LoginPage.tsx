@@ -13,7 +13,7 @@ const LoginPage = () => {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const handleLogin = (e: { preventDefault: () => void }) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError("");
@@ -24,14 +24,29 @@ const LoginPage = () => {
       return;
     }
 
-    setTimeout(() => {
-      setLoading(false);
-      if (email === "admin@techinika.com" && password === "password123") {
-        alert("Login successful! Redirecting...");
-      } else {
-        setError("Invalid credentials. Please check your email and password.");
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ email, password }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.error || "Login failed.");
+        setLoading(false);
+        return;
       }
-    }, 1500);
+
+      window.location.href = "/status";
+    } catch (err) {
+      setError("Something went wrong. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (

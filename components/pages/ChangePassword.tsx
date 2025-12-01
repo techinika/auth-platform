@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import {
   Mail,
   Lock,
@@ -25,6 +25,17 @@ const ChangePasswordPage = () => {
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [accessToken, setAccessToken] = useState("");
+
+  useEffect(() => {
+    const hash = window.location.hash;
+    const params = new URLSearchParams(hash.replace("#", ""));
+    const token = params.get("access_token");
+
+    if (token) {
+      setAccessToken(token);
+    }
+  }, []);
 
   const togglePasswordVisibility = () => {
     setShowPassword((prev) => !prev);
@@ -48,7 +59,7 @@ const ChangePasswordPage = () => {
     setError("");
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     setSuccess(false);
@@ -65,20 +76,33 @@ const ChangePasswordPage = () => {
 
     setLoading(true);
 
-    setTimeout(() => {
-      setLoading(false);
-      if (newPassword.toLowerCase().includes("fail")) {
-        setError(
-          "Password update failed due to a system error. Please try again."
-        );
-        setNewPassword("");
-        setConfirmPassword("");
-      } else {
-        setSuccess(true);
-        setNewPassword("");
-        setConfirmPassword("");
+    console.log(accessToken);
+
+    try {
+      const res = await fetch("/api/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          access_token: accessToken,
+          newPassword,
+        }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.error || "Something went wrong.");
+        return;
       }
-    }, 2000);
+
+      setSuccess(true);
+      setNewPassword("");
+      setConfirmPassword("");
+    } catch (err) {
+      setError("Network error. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   if (success) {
@@ -120,16 +144,6 @@ const ChangePasswordPage = () => {
           />
 
           <form onSubmit={handleSubmit} className="space-y-6">
-            <InputField
-              label="Account Email (Cannot be changed)"
-              id="userEmail"
-              onChange={() => void 0}
-              icon={Mail}
-              placeholder={userEmail}
-              value={userEmail}
-              disabled
-            />
-
             {error && (
               <div
                 className="p-3 text-sm font-medium rounded-lg border text-red-700 bg-red-50 border-red-300 flex items-center"

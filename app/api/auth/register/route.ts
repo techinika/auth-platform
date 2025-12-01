@@ -1,21 +1,66 @@
-import supabase from "@/supabase/supabase";
 import { NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
+import { supabaseAdmin } from "@/supabase/supabase";
 
 export async function POST(req: Request) {
-  const { email, password, fullName } = await req.json();
+  try {
+    const body = await req.json();
 
-  const { data, error } = await supabase.auth.signUp({
-    email,
-    password,
-    options: {
-      data: { full_name: fullName },
-      emailRedirectTo: `${process.env.NEXT_PUBLIC_SITE_URL}/auth/callback`,
-    },
-  });
+    const {
+      email,
+      password,
+      name,
+      username,
+      title,
+      bio,
+      externalLink,
+      xHandle,
+      linkedinLink,
+      githubHandle,
+      location,
+      profilePicture,
+      role,
+    } = body;
 
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
+    const { data: signUpData, error: signUpError } =
+      await supabaseAdmin.auth.admin.createUser({
+        email,
+        password,
+        email_confirm: true,
+      });
+
+    if (signUpError) {
+      return NextResponse.json({ error: signUpError.message }, { status: 400 });
+    }
+
+    const userId = signUpData.user.id;
+
+    const { error: insertError } = await supabaseAdmin.from("authors").insert({
+      id: userId,
+      name,
+      username,
+      title,
+      bio,
+      external_link: externalLink,
+      x_handle: xHandle,
+      linkedin_handle: linkedinLink,
+      github_handle: githubHandle,
+      location,
+      image_url: profilePicture,
+      role,
+      is_admin: false,
+      lang: "english",
+      created_at: new Date(),
+    });
+
+    if (insertError) {
+      await supabaseAdmin.auth.admin.deleteUser(userId);
+      return NextResponse.json({ error: insertError.message }, { status: 400 });
+    }
+
+    return NextResponse.json({ success: true, userId }, { status: 200 });
+  } catch (err) {
+    console.error("Registration error:", err);
+    return NextResponse.json({ error: "Server error" }, { status: 500 });
   }
-
-  return NextResponse.json({ user: data.user }, { status: 200 });
 }
