@@ -5,7 +5,7 @@ export async function POST(req: Request) {
   const { email } = await req.json();
 
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: `${process.env.NEXT_PUBLIC_BASE_URL}/reset-password`,
+    redirectTo: `${process.env.NEXT_PUBLIC_BASE_URL}/change-password`,
   });
 
   if (error) {
