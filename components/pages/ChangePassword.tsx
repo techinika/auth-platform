@@ -80,7 +80,6 @@ const ChangePasswordPage = () => {
 
     setLoading(true);
 
-    console.log(accessToken);
 
     try {
       const res = await fetch("/api/auth/change-password", {
