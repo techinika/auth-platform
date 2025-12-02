@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 
-const supabaseUrl = process.env.PROJECT_URL;
-const supabaseAnonKey = process.env.ANON_KEY;
+export const supabaseUrl = process.env.PROJECT_URL;
+export const supabaseAnonKey = process.env.ANON_KEY;
 export const serviceKey = process.env.SERVICE_KEY;
 
 if (!supabaseUrl || !supabaseAnonKey) {

@@ -116,7 +116,7 @@ const LoginPage = () => {
               </div>
             </div>
 
-            <Button loading={loading} text="Sign In" />
+            <Button onClick={() => console.log("Ss")} loading={loading} text="Sign In" />
           </form>
 
           <div className="mt-8 pt-6 border-t border-gray-100 space-y-3">

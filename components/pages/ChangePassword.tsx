@@ -17,7 +17,6 @@ import Button from "../ui/button";
 import Link from "next/link";
 
 const ChangePasswordPage = () => {
-  const [userEmail] = useState("user.to.reset@techinika.com");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
@@ -26,14 +25,19 @@ const ChangePasswordPage = () => {
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [accessToken, setAccessToken] = useState("");
+  const [refreshToken, setRefreshToken] = useState("");
 
   useEffect(() => {
     const hash = window.location.hash;
     const params = new URLSearchParams(hash.replace("#", ""));
     const token = params.get("access_token");
+    const refresh_token = params.get("refresh_token");
 
     if (token) {
       setAccessToken(token);
+    }
+    if (refresh_token) {
+      setRefreshToken(refresh_token);
     }
   }, []);
 
@@ -84,6 +88,7 @@ const ChangePasswordPage = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           access_token: accessToken,
+          refresh_token: refreshToken,
           newPassword,
         }),
       });
@@ -199,7 +204,11 @@ const ChangePasswordPage = () => {
               Auto-Generate Strong Password
             </button>
 
-            <Button loading={loading} text="Update Password" />
+            <Button
+              onClick={() => console.log("Ss")}
+              loading={loading}
+              text="Update Password"
+            />
           </form>
         </div>
       </div>

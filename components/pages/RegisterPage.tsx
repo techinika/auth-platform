@@ -438,7 +438,11 @@ const RegisterPage = () => {
               )}
             </section>
 
-            <Button loading={loading} text="Create Account" />
+            <Button
+              onClick={() => console.log("Ss")}
+              loading={loading}
+              text="Create Account"
+            />
           </form>
 
           <div className="mt-8 text-center text-sm text-gray-500">

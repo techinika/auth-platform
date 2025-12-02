@@ -106,7 +106,11 @@ const RequestPassReset = () => {
               </div>
             </div>
 
-            <Button loading={loading} text="Send Reset Link" />
+            <Button
+              onClick={() => console.log("Ss")}
+              loading={loading}
+              text="Send Reset Link"
+            />
           </form>
 
           <div className="mt-8 pt-6 border-t border-gray-100 flex justify-between">

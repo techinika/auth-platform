@@ -1,8 +1,17 @@
-function Button({ loading, text }: { loading: boolean; text: string }) {
+function Button({
+  loading,
+  text,
+  onClick,
+}: {
+  loading: boolean;
+  text: string;
+  onClick: () => void;
+}) {
   return (
     <button
       type="submit"
       disabled={loading}
+      onClick={onClick}
       className={`w-full flex items-center justify-center py-3 px-4 rounded-lg shadow-md text-lg font-semibold text-white transition duration-200 bg-primary hover:scale-110
                         ${
                           loading

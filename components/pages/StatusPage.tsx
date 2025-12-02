@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   LogOut,
   LayoutDashboard,
@@ -15,6 +15,7 @@ import IfNoAccess from "../parts/IfNoAccess";
 import Button from "../ui/button";
 import Link from "next/link";
 import { Role, UpdateMessage } from "@/types/role";
+import Loading from "@/app/loading";
 
 export const ROLES: Role[] = [
   {
@@ -44,37 +45,86 @@ export const ROLES: Role[] = [
 
 const StatusPage = () => {
   const [isLoggedIn, setIsLoggedIn] = useState(true);
-
+  const [name, setName] = useState("");
   const [selectedRole, setSelectedRole] = useState("undecided");
   const [isPending, setIsPending] = useState(false);
   const [updateMessage, setUpdateMessage] = useState<UpdateMessage | null>(
     null
   );
+  const [loading, setLoading] = useState(false);
 
-  const handleRoleUpdate = () => {
-    if (!selectedRole) {
-      setUpdateMessage({
-        type: "error",
-        text: "Please select a role before updating.",
-        roleId: "undecided",
-      });
-      return;
+  useEffect(() => {
+    async function loadUser() {
+      setLoading(true);
+      const res = await fetch("/api/user/me");
+      if (!res.ok) return setIsLoggedIn(false);
+
+      const data = await res.json();
+      setSelectedRole(data?.author?.role || "undecided");
+      setName(data?.author?.name ?? data?.author?.username);
+      setLoading(false);
     }
 
-    setIsPending(true);
-    setUpdateMessage(null);
+    loadUser();
+  }, []);
 
-    setTimeout(() => {
-      setIsPending(false);
-      setUpdateMessage({
+  const handleRoleUpdate = async () => {
+    setIsPending(true);
+
+    const res = await fetch("/api/user/role", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role: selectedRole }),
+    });
+
+    const data = await res.json();
+    setIsPending(false);
+
+    if (!res.ok) {
+      return setUpdateMessage({
+        type: "error",
+        text: data.error || "Failed to update role",
         roleId: selectedRole,
-        type: "success",
-        text: `Role successfully set to: ${
-          selectedRole.charAt(0).toUpperCase() + selectedRole.slice(1)
-        }.`,
       });
-    }, 1500);
+    }
+
+    setUpdateMessage({
+      type: "success",
+      text: "Role updated!",
+      roleId: selectedRole,
+    });
   };
+
+  const handleLogout = async () => {
+    try {
+      setIsPending(true);
+
+      const res = await fetch("/api/auth/logout", {
+        method: "POST",
+      });
+
+      setIsPending(false);
+
+      if (!res.ok) {
+        setUpdateMessage({
+          type: "error",
+          text: "Failed to sign out. Please try again.",
+          roleId: selectedRole,
+        });
+        return;
+      }
+
+      setIsLoggedIn(false);
+      setSelectedRole("undecided");
+
+      window.location.href = "/";
+    } catch (err) {
+      console.error("Logout error:", err);
+      setIsPending(false);
+    }
+  };
+
+  if (loading) return <Loading />;
 
   if (!isLoggedIn) {
     return <IfNoAccess />;
@@ -85,7 +135,7 @@ const StatusPage = () => {
       <Logo />
       <div className="py-4 bg-gray-50 p-6 md:p-10 flex flex-col items-center">
         <PageTitle
-          title="Welcome Back!"
+          title={`Welcome Back, ${name}!`}
           description="Choose your primary role to customize your Techinika experience."
         />
 
@@ -115,12 +165,16 @@ const StatusPage = () => {
               </div>
             )}
 
-            <Button text="Update Role" loading={isPending} />
+            <Button
+              text="Update Role"
+              onClick={handleRoleUpdate}
+              loading={isPending}
+            />
           </div>
 
           <div className="pt-8 border-t border-gray-200 grid grid-cols-1 sm:grid-cols-2 gap-6">
             <Link
-              href={`/dashboard/${selectedRole}`}
+              href={`${process.env.NEXT_PUBLIC_DASHBOARD_URL}`}
               className="group flex flex-col items-center justify-center p-8 rounded-xl shadow-2xl bg-tech-primary text-white bg-primary transition duration-300 transform hover:scale-[1.02] active:scale-[0.98] focus:outline-none focus:ring-4 focus:ring-tech-primary/50"
             >
               <LayoutDashboard className="h-8 w-8 mb-2" />
@@ -131,7 +185,7 @@ const StatusPage = () => {
             </Link>
 
             <button
-              onClick={() => setIsLoggedIn(false)}
+              onClick={handleLogout}
               className="group flex flex-col items-center justify-center p-8 rounded-xl shadow-xl bg-white border border-red-200 text-red-600 hover:bg-red-50 hover:border-red-600 transition duration-300 transform hover:scale-[1.02] active:scale-[0.98]"
             >
               <LogOut className="h-8 w-8 mb-2" />
