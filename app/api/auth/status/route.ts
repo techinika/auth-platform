@@ -1,6 +1,20 @@
 import supabase from "@/supabase/supabase";
 import { NextResponse } from "next/server";
 
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": `${process.env.NEXT_PUBLIC_DASHBOARD_URL}`,
+  "Access-Control-Allow-Credentials": "true",
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+};
+
+export async function OPTIONS() {
+  return new NextResponse(null, {
+    status: 204,
+    headers: CORS_HEADERS,
+  });
+}
+
 export async function GET(req: Request) {
   try {
     const token =
@@ -8,11 +22,14 @@ export async function GET(req: Request) {
       req.headers.get("cookie")?.match(/sb-access-token=([^;]+)/)?.[1];
 
     if (!token) {
-      return NextResponse.json({
-        authenticated: false,
-        user: null,
-        role: null,
-      });
+      return NextResponse.json(
+        {
+          authenticated: false,
+          user: null,
+          role: null,
+        },
+        { headers: CORS_HEADERS }
+      );
     }
 
     const { data: userData, error: authError } = await supabase.auth.getUser(
@@ -20,11 +37,14 @@ export async function GET(req: Request) {
     );
 
     if (authError || !userData?.user) {
-      return NextResponse.json({
-        authenticated: false,
-        user: null,
-        role: null,
-      });
+      return NextResponse.json(
+        {
+          authenticated: false,
+          user: null,
+          role: null,
+        },
+        { headers: CORS_HEADERS }
+      );
     }
 
     const userId = userData.user.id;
@@ -37,16 +57,19 @@ export async function GET(req: Request) {
 
     const role = author?.role || "undecided";
 
-    return NextResponse.json({
-      authenticated: true,
-      user: userData.user,
-      role,
-    });
+    return NextResponse.json(
+      {
+        authenticated: true,
+        user: userData.user,
+        role,
+      },
+      { headers: CORS_HEADERS }
+    );
   } catch (err) {
     console.error("Status endpoint error:", err);
     return NextResponse.json(
       { authenticated: false, user: null, role: null },
-      { status: 500 }
+      { status: 500, headers: CORS_HEADERS }
     );
   }
 }
