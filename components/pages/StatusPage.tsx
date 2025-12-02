@@ -57,7 +57,10 @@ const StatusPage = () => {
     async function loadUser() {
       setLoading(true);
       const res = await fetch("/api/user/me");
-      if (!res.ok) return setIsLoggedIn(false);
+      if (!res.ok) {
+        setLoading(false);
+        return setIsLoggedIn(false);
+      }
 
       const data = await res.json();
       setSelectedRole(data?.author?.role || "undecided");
