@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import {
   LogOut,
   LayoutDashboard,
-  Feather,
   Users,
   HelpCircle,
 } from "lucide-react";
@@ -19,20 +18,13 @@ import Loading from "@/app/loading";
 
 export const ROLES: Role[] = [
   {
-    id: "author",
-    title: "Become an Author",
-    description:
-      "Start writing, publishing articles, and building your audience.",
-    icon: Feather,
-    color: "bg-emerald-500 hover:bg-emerald-600",
-  },
-  {
     id: "manager",
     title: "Manage a Company",
     description:
       "Access company analytics, manage content, and oversee team members.",
     icon: Users,
     color: "bg-indigo-500 hover:bg-indigo-600",
+    disabled: false,
   },
   {
     id: "undecided",
@@ -40,6 +32,7 @@ export const ROLES: Role[] = [
     description: "I am still exploring the platform. I will decide later.",
     icon: HelpCircle,
     color: "bg-yellow-500 hover:bg-yellow-600",
+    disabled: false,
   },
 ];
 
@@ -51,7 +44,7 @@ const StatusPage = () => {
   const [updateMessage, setUpdateMessage] = useState<UpdateMessage | null>(
     null
   );
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     async function loadUser() {
@@ -143,7 +136,7 @@ const StatusPage = () => {
         />
 
         <div className="w-full max-w-4xl mt-6 space-y-8">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {ROLES.map((role) => (
               <RoleCard
                 key={role.id}
@@ -151,6 +144,7 @@ const StatusPage = () => {
                 selectedRole={selectedRole}
                 onClick={setSelectedRole}
                 isPending={isPending}
+                disabled={role?.disabled}
               />
             ))}
           </div>

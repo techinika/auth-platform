@@ -51,7 +51,7 @@ export async function GET(req: Request) {
 
     const { data: author, error: authorError } = await supabase
       .from("authors")
-      .select("role")
+      .select("role, is_admin, image_url")
       .eq("id", userId)
       .single();
 
@@ -62,6 +62,8 @@ export async function GET(req: Request) {
         authenticated: true,
         user: userData.user,
         role,
+        isAdmin: author?.is_admin,
+        profilePicture: author?.image_url,
       },
       { headers: CORS_HEADERS }
     );

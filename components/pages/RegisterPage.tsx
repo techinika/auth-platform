@@ -374,11 +374,11 @@ const RegisterPage = () => {
                 description="Choose your primary role on the platform. This determines your initial permissions."
               />
 
-              <div className="grid md:grid-cols-3 gap-4">
+              <div className="grid md:grid-cols-2 gap-4">
                 {ROLES.map((option) => (
                   <label
                     key={option.id}
-                    className={`p-5 rounded-xl border-2 cursor-pointer transition duration-200 
+                    className={`p-5 rounded-xl border-2 cursor-pointer transition duration-200
                             ${
                               joinAs === option.id
                                 ? "border-tech-primary bg-cyan-50 shadow-lg"
@@ -391,6 +391,7 @@ const RegisterPage = () => {
                       value={option.id}
                       checked={joinAs === option.id}
                       onChange={() => setJoinAs(option.id)}
+                      disabled={option?.disabled}
                       className="hidden"
                     />
                     <div className="flex flex-col items-start">

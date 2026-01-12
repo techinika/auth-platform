@@ -6,18 +6,20 @@ export const RoleCard = ({
   selectedRole,
   onClick,
   isPending,
+  disabled,
 }: {
   role: Role;
   selectedRole: string;
   onClick: (v: string) => void;
   isPending: boolean;
+  disabled: boolean;
 }) => {
   const isSelected = selectedRole === role.id;
 
   return (
     <button
       onClick={() => onClick(role.id)}
-      disabled={isPending}
+      disabled={disabled || isPending}
       className={`flex flex-col items-start p-6 text-left rounded-xl border-2 transition-all duration-300 w-full shadow-lg ${
         isSelected
           ? "border-primary bg-cyan-50 shadow-primary/50 ring-4 ring-primary/30"
