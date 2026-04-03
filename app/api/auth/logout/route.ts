@@ -19,7 +19,13 @@ export async function POST(req: Request) {
     }
 
     const res = NextResponse.json({ message: "Logged out successfully" });
-    res.cookies.delete("sb-access-token");
+    res.cookies.set("sb-access-token", "", {
+      httpOnly: true,
+      secure: true,
+      domain: ".techinika.com",
+      maxAge: 0,
+      sameSite: "none",
+    });
 
     return res;
   } catch (error) {
