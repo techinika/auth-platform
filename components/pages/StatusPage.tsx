@@ -1,12 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import {
-  LogOut,
-  LayoutDashboard,
-  Users,
-  HelpCircle,
-} from "lucide-react";
+import { LogOut, LayoutDashboard, Users, HelpCircle } from "lucide-react";
 import { Logo } from "../parts/Logo";
 import PageTitle from "../parts/PageTitle";
 import { RoleCard } from "../parts/RoleCard";
@@ -42,8 +37,9 @@ const StatusPage = () => {
   const [selectedRole, setSelectedRole] = useState("undecided");
   const [isPending, setIsPending] = useState(false);
   const [updateMessage, setUpdateMessage] = useState<UpdateMessage | null>(
-    null
+    null,
   );
+  const [userRole, setUserRole] = useState("");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -58,6 +54,7 @@ const StatusPage = () => {
       const data = await res.json();
       setSelectedRole(data?.author?.role || "undecided");
       setName(data?.author?.name ?? data?.author?.username);
+      setUserRole(data?.author?.role);
       setLoading(false);
     }
 
@@ -171,7 +168,7 @@ const StatusPage = () => {
 
           <div className="pt-8 border-t border-gray-200 grid grid-cols-1 sm:grid-cols-2 gap-6">
             <Link
-              href={`${process.env.NEXT_PUBLIC_DASHBOARD_URL}`}
+              href={`${userRole === "author" ? process.env.NEXT_PUBLIC_AUTHOR_DASHBOARD_URL : process.env.NEXT_PUBLIC_ORG_DASHBOARD_URL}`}
               className="group flex flex-col items-center justify-center p-8 rounded-xl shadow-2xl bg-tech-primary text-white bg-primary transition duration-300 transform hover:scale-[1.02] active:scale-[0.98] focus:outline-none focus:ring-4 focus:ring-tech-primary/50"
             >
               <LayoutDashboard className="h-8 w-8 mb-2" />
