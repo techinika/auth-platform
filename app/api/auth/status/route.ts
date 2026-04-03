@@ -1,21 +1,33 @@
 import supabase from "@/supabase/supabase";
 import { NextResponse } from "next/server";
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": `${process.env.NEXT_PUBLIC_DASHBOARD_URL}`,
-  "Access-Control-Allow-Credentials": "true",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization",
-};
+const allowedOrigins = [
+  process.env.NEXT_PUBLIC_AUTHOR_DASHBOARD_URL,
+  process.env.NEXT_PUBLIC_ORG_DASHBOARD_URL,
+].filter(Boolean) as string[];
 
-export async function OPTIONS() {
+function getCorsHeaders(req: Request) {
+  const origin = req.headers.get("origin") ?? "";
+  const isAllowedOrigin = allowedOrigins.includes(origin);
+
+  return {
+    "Access-Control-Allow-Origin": isAllowedOrigin ? origin : (allowedOrigins[0] || "*"),
+    "Access-Control-Allow-Credentials": "true",
+    "Access-Control-Allow-Methods": "GET, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+  };
+}
+
+export async function OPTIONS(req: Request) {
   return new NextResponse(null, {
     status: 204,
-    headers: CORS_HEADERS,
+    headers: getCorsHeaders(req),
   });
 }
 
 export async function GET(req: Request) {
+  const corsHeaders = getCorsHeaders(req);
+
   try {
     const token =
       req.headers.get("Authorization")?.replace("Bearer ", "") ||
@@ -28,13 +40,12 @@ export async function GET(req: Request) {
           user: null,
           role: null,
         },
-        { headers: CORS_HEADERS }
+        { headers: corsHeaders },
       );
     }
 
-    const { data: userData, error: authError } = await supabase.auth.getUser(
-      token
-    );
+    const { data: userData, error: authError } =
+      await supabase.auth.getUser(token);
 
     if (authError || !userData?.user) {
       return NextResponse.json(
@@ -43,7 +54,7 @@ export async function GET(req: Request) {
           user: null,
           role: null,
         },
-        { headers: CORS_HEADERS }
+        { headers: corsHeaders },
       );
     }
 
@@ -65,13 +76,13 @@ export async function GET(req: Request) {
         isAdmin: author?.is_admin,
         profilePicture: author?.image_url,
       },
-      { headers: CORS_HEADERS }
+      { headers: corsHeaders },
     );
   } catch (err) {
     console.error("Status endpoint error:", err);
     return NextResponse.json(
       { authenticated: false, user: null, role: null },
-      { status: 500, headers: CORS_HEADERS }
+      { status: 500, headers: corsHeaders },
     );
   }
 }
