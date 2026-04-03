@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "TechinikaAuth: Manage Your Techinika Account",
+  title: "TechinikaAuth | Manage Your Techinika Account",
   description: "Sign up, log in, and manage your Techinika account with ease.",
 };
 
