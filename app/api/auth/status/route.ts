@@ -11,7 +11,7 @@ function getCorsHeaders(req: Request) {
   const isAllowedOrigin = allowedOrigins.includes(origin);
 
   return {
-    "Access-Control-Allow-Origin": isAllowedOrigin ? origin : (allowedOrigins[0] || "*"),
+    "Access-Control-Allow-Origin": isAllowedOrigin ? origin : (allowedOrigins[0] || ""),
     "Access-Control-Allow-Credentials": "true",
     "Access-Control-Allow-Methods": "GET, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
