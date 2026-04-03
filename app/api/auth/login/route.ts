@@ -18,7 +18,6 @@ export async function POST(req: Request) {
     response.cookies.set("sb-access-token", data.session.access_token, {
       httpOnly: true,
       secure: true,
-      sameSite: "none",
       domain: ".techinika.com",
       maxAge: 60 * 60 * 24 * 7,
     });
