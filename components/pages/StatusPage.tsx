@@ -45,7 +45,7 @@ const StatusPage = () => {
   useEffect(() => {
     async function loadUser() {
       setLoading(true);
-      const res = await fetch("/api/user/me");
+      const res = await fetch("/api/user/me", { credentials: "include" });
       if (!res.ok) {
         setLoading(false);
         return setIsLoggedIn(false);
@@ -64,11 +64,12 @@ const StatusPage = () => {
   const handleRoleUpdate = async () => {
     setIsPending(true);
 
-    const res = await fetch("/api/user/role", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role: selectedRole }),
-    });
+const res = await fetch("/api/user/role", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ role: selectedRole }),
+      });
 
     const data = await res.json();
     setIsPending(false);
@@ -94,6 +95,7 @@ const StatusPage = () => {
 
       const res = await fetch("/api/auth/logout", {
         method: "POST",
+        credentials: "include",
       });
 
       setIsPending(false);

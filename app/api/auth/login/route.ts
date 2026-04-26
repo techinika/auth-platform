@@ -1,6 +1,9 @@
 import supabase from "@/supabase/supabase";
 import { NextResponse } from "next/server";
 
+const isProduction = process.env.NODE_ENV === "production";
+const cookieDomain = isProduction ? process.env.NEXT_PUBLIC_COOKIE_DOMAIN : undefined;
+
 export async function POST(req: Request) {
   const { email, password } = await req.json();
 
@@ -18,10 +21,18 @@ export async function POST(req: Request) {
     response.cookies.set("sb-access-token", data.session.access_token, {
       httpOnly: true,
       secure: true,
-      domain: ".techinika.com",
+      domain: cookieDomain,
       path: "/",
       maxAge: 60 * 60 * 24 * 7,
-      sameSite: "none",
+      sameSite: "lax",
+    });
+    response.cookies.set("sb-refresh-token", data.session.refresh_token, {
+      httpOnly: true,
+      secure: true,
+      domain: cookieDomain,
+      path: "/",
+      maxAge: 60 * 60 * 24 * 7,
+      sameSite: "lax",
     });
   }
 

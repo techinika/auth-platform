@@ -6,6 +6,15 @@ const allowedOrigins = [
   process.env.NEXT_PUBLIC_ORG_DASHBOARD_URL,
 ].filter(Boolean) as string[];
 
+const isProduction = process.env.NODE_ENV === "production";
+const cookieDomain = isProduction ? ".techinika.com" : undefined;
+
+const refreshSession = async (refreshToken: string) => {
+  const { data, error } = await supabase.auth.refreshSession({ refresh_token: refreshToken });
+  if (error || !data.session) return null;
+  return data.session;
+};
+
 function getCorsHeaders(req: Request) {
   const origin = req.headers.get("origin") ?? "";
   const isAllowedOrigin = allowedOrigins.includes(origin);
@@ -29,11 +38,14 @@ export async function GET(req: Request) {
   const corsHeaders = getCorsHeaders(req);
 
   try {
-    const token =
+    let token =
       req.headers.get("Authorization")?.replace("Bearer ", "") ||
       req.headers.get("cookie")?.match(/sb-access-token=([^;]+)/)?.[1];
 
-    if (!token) {
+    let refreshToken = req.headers.get("cookie")?.match(/sb-refresh-token=([^;]+)/)?.[1];
+    let didRefresh = false;
+
+    if (!token && !refreshToken) {
       return NextResponse.json(
         {
           authenticated: false,
@@ -44,10 +56,20 @@ export async function GET(req: Request) {
       );
     }
 
-    const { data: userData, error: authError } =
-      await supabase.auth.getUser(token);
+    let { data: userData, error: authError } = await supabase.auth.getUser(token);
 
-    if (authError || !userData?.user) {
+    if ((authError || !userData?.user) && refreshToken) {
+      const newSession = await refreshSession(refreshToken);
+      if (newSession) {
+        token = newSession.access_token;
+        refreshToken = newSession.refresh_token;
+        didRefresh = true;
+        const { data: refreshedUser } = await supabase.auth.getUser(token);
+        userData = { user: refreshedUser?.user || null };
+      }
+    }
+
+    if (!userData?.user) {
       return NextResponse.json(
         {
           authenticated: false,
@@ -68,7 +90,7 @@ export async function GET(req: Request) {
 
     const role = author?.role || "undecided";
 
-    return NextResponse.json(
+    const response = NextResponse.json(
       {
         authenticated: true,
         user: userData.user,
@@ -78,6 +100,27 @@ export async function GET(req: Request) {
       },
       { headers: corsHeaders },
     );
+
+    if (didRefresh && token && refreshToken) {
+      response.cookies.set("sb-access-token", token, {
+        httpOnly: true,
+        secure: true,
+        domain: cookieDomain,
+        path: "/",
+        maxAge: 60 * 60 * 24 * 7,
+        sameSite: "lax",
+      });
+      response.cookies.set("sb-refresh-token", refreshToken, {
+        httpOnly: true,
+        secure: true,
+        domain: cookieDomain,
+        path: "/",
+        maxAge: 60 * 60 * 24 * 7,
+        sameSite: "lax",
+      });
+    }
+
+    return response;
   } catch (err) {
     console.error("Status endpoint error:", err);
     return NextResponse.json(
