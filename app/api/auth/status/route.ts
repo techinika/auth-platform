@@ -84,11 +84,12 @@ export async function GET(req: Request) {
 
     const { data: author, error: authorError } = await supabase
       .from("authors")
-      .select("role, is_admin, image_url")
+      .select("name, role, is_admin, image_url, active, image_ref(id, url)")
       .eq("id", userId)
       .single();
 
     const role = author?.role || "undecided";
+    const profilePicture = (author?.image_ref as { url?: string } | null)?.url || author?.image_url;
 
     const response = NextResponse.json(
       {
@@ -96,7 +97,9 @@ export async function GET(req: Request) {
         user: userData.user,
         role,
         isAdmin: author?.is_admin,
-        profilePicture: author?.image_url,
+        isActive: author?.active,
+        name: author?.name,
+        profilePicture,
       },
       { headers: corsHeaders },
     );
