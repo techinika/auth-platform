@@ -6,7 +6,7 @@ export const Logo = () => {
       <div className="flex flex-col items-center space-x-2 mb-2">
         <h1 className="text-3xl font-extrabold text-white">
           <span className="">Techinika</span>
-          <span className="rounded-md opacity-70 italic">Auth</span>
+          <span className="rounded-md opacity-70">Auth</span>
         </h1>
         <p className="text-white">One-stop auth for all Techinika services.</p>
       </div>
