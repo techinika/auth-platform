@@ -49,7 +49,7 @@ export async function GET(req: Request) {
 
     const { data: author, error: authorError } = await supabase
       .from("authors")
-      .select("*")
+      .select("*, image_ref(id, url)")
       .eq("id", userId)
       .single();
 
