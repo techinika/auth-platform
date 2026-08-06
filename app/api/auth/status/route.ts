@@ -7,7 +7,7 @@ const allowedOrigins = [
 ].filter(Boolean) as string[];
 
 const isProduction = process.env.NODE_ENV === "production";
-const cookieDomain = isProduction ? ".techinika.com" : undefined;
+const cookieDomain = isProduction ? (process.env.NEXT_PUBLIC_COOKIE_DOMAIN || ".techinika.com") : undefined;
 
 const refreshSession = async (refreshToken: string) => {
   const { data, error } = await supabase.auth.refreshSession({ refresh_token: refreshToken });
@@ -19,12 +19,17 @@ function getCorsHeaders(req: Request) {
   const origin = req.headers.get("origin") ?? "";
   const isAllowedOrigin = allowedOrigins.includes(origin);
 
-  return {
-    "Access-Control-Allow-Origin": isAllowedOrigin ? origin : (allowedOrigins[0] || ""),
-    "Access-Control-Allow-Credentials": "true",
+  const headers: Record<string, string> = {
     "Access-Control-Allow-Methods": "GET, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
   };
+
+  if (isAllowedOrigin) {
+    headers["Access-Control-Allow-Origin"] = origin;
+    headers["Access-Control-Allow-Credentials"] = "true";
+  }
+
+  return headers;
 }
 
 export async function OPTIONS(req: Request) {

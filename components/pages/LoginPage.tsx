@@ -1,17 +1,57 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { Mail, Lock, LogIn, HelpCircle } from "lucide-react";
 import Link from "next/link";
 import { Logo } from "../parts/Logo";
 import PageTitle from "../parts/PageTitle";
 import Button from "../ui/button";
+import { getSafeRedirect } from "@/lib/redirect";
 
 const LoginPage = () => {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  const redirect = useMemo(
+    () => (typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("redirect") : null),
+    [],
+  );
+
+  const [checkingAuth, setCheckingAuth] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function checkAuth() {
+      try {
+        const res = await fetch("/api/auth/status", { credentials: "include" });
+        const data = res.ok ? await res.json() : null;
+        if (data?.authenticated) {
+          window.location.href = getSafeRedirect(redirect) || "/status";
+          return;
+        }
+      } catch {
+        // ignore — fall through to the login form
+      } finally {
+        if (!cancelled) setCheckingAuth(false);
+      }
+    }
+
+    checkAuth();
+    return () => {
+      cancelled = true;
+    };
+  }, [redirect]);
+
+  if (checkingAuth) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="w-10 h-10 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
+      </div>
+    );
+  }
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,7 +81,7 @@ const LoginPage = () => {
         return;
       }
 
-      window.location.href = "/status";
+      window.location.href = getSafeRedirect(redirect) || "/status";
     } catch (err) {
       setError("Something went wrong. Please try again.");
     } finally {
@@ -116,7 +156,7 @@ const LoginPage = () => {
               </div>
             </div>
 
-            <Button onClick={() => console.log("Ss")} loading={loading} text="Sign In" />
+            <Button loading={loading} text="Sign In" />
           </form>
 
           <div className="mt-8 pt-6 border-t border-gray-100 space-y-3">
@@ -133,7 +173,7 @@ const LoginPage = () => {
             <div className="text-sm text-center">
               <span className="text-gray-500">{`Don't have an account? `}</span>
               <Link
-                href="/register"
+                href={redirect ? `/register?redirect=${encodeURIComponent(redirect)}` : "/register"}
                 className="inline-flex items-center font-semibold text-primary hover:underline transition"
               >
                 Register Now

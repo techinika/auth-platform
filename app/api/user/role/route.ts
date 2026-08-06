@@ -1,5 +1,6 @@
 import supabase from "@/supabase/supabase";
 import { NextResponse } from "next/server";
+import { isAllowedSelfServiceRole } from "@/lib/roles";
 
 export async function POST(req: Request) {
   try {
@@ -7,6 +8,13 @@ export async function POST(req: Request) {
 
     if (!role) {
       return NextResponse.json({ error: "Role is required" }, { status: 400 });
+    }
+
+    if (!isAllowedSelfServiceRole(role)) {
+      return NextResponse.json(
+        { error: "Invalid role" },
+        { status: 400 },
+      );
     }
 
     const accessToken =

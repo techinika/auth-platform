@@ -5,7 +5,7 @@ function Button({
 }: {
   loading: boolean;
   text: string;
-  onClick: () => void;
+  onClick?: () => void;
 }) {
   return (
     <button

@@ -1,9 +1,15 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/supabase/supabase";
+import { isAllowedSelfServiceRole } from "@/lib/roles";
+import { isRateLimited, rateLimitKey } from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
   try {
+    if (isRateLimited(rateLimitKey(req, "register"))) {
+      return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+    }
+
     const body = await req.json();
 
     const {
@@ -21,6 +27,13 @@ export async function POST(req: Request) {
       profilePicture,
       role,
     } = body;
+
+    if (role !== undefined && !isAllowedSelfServiceRole(role)) {
+      return NextResponse.json(
+        { error: "Invalid role" },
+        { status: 400 },
+      );
+    }
 
     const { data: signUpData, error: signUpError } =
       await supabaseAdmin.auth.admin.createUser({
@@ -47,7 +60,7 @@ export async function POST(req: Request) {
       github_handle: githubHandle,
       location,
       image_url: profilePicture,
-      role,
+      role: role || "undecided",
       is_admin: false,
       lang: "english",
       created_at: new Date(),

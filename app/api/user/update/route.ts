@@ -1,8 +1,9 @@
 import supabase from "@/supabase/supabase";
 import { NextResponse } from "next/server";
+import { isAllowedSelfServiceRole } from "@/lib/roles";
 
 const isProduction = process.env.NODE_ENV === "production";
-const cookieDomain = isProduction ? ".techinika.com" : undefined;
+const cookieDomain = isProduction ? (process.env.NEXT_PUBLIC_COOKIE_DOMAIN || ".techinika.com") : undefined;
 
 const refreshSession = async (refreshToken: string) => {
   const { data, error } = await supabase.auth.refreshSession({ refresh_token: refreshToken });
@@ -58,7 +59,12 @@ export async function PATCH(req: Request) {
     if (x_handle !== undefined) updateFields.x_handle = x_handle;
     if (github_handle !== undefined) updateFields.github_handle = github_handle;
     if (linkedin_handle !== undefined) updateFields.linkedin_handle = linkedin_handle;
-    if (role !== undefined) updateFields.role = role;
+    if (role !== undefined) {
+      if (!isAllowedSelfServiceRole(role)) {
+        return NextResponse.json({ error: "Invalid role" }, { status: 400 });
+      }
+      updateFields.role = role;
+    }
 
     if (Object.keys(updateFields).length === 0) {
       return NextResponse.json({ error: "No fields to update" }, { status: 400 });

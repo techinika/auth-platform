@@ -2,7 +2,7 @@ import supabase from "@/supabase/supabase";
 import { NextResponse } from "next/server";
 
 const isProduction = process.env.NODE_ENV === "production";
-const cookieDomain = isProduction ? ".techinika.com" : undefined;
+const cookieDomain = isProduction ? (process.env.NEXT_PUBLIC_COOKIE_DOMAIN || ".techinika.com") : undefined;
 
 const refreshSession = async (refreshToken: string) => {
   const { data, error } = await supabase.auth.refreshSession({ refresh_token: refreshToken });
@@ -54,7 +54,7 @@ export async function GET(req: Request) {
       .single();
 
     if (authorError && authorError.code !== "PGRST116") {
-      return NextResponse.json({ error: authorError.message }, { status: 400 });
+      return NextResponse.json({ error: "Failed to load profile" }, { status: 400 });
     }
 
     const response = NextResponse.json({

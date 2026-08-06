@@ -25,6 +25,7 @@ import { SectionTitle } from "../parts/SectionTitle";
 import PageTitle from "../parts/PageTitle";
 import Button from "../ui/button";
 import { ROLES } from "./StatusPage";
+import { getSafeRedirect } from "@/lib/redirect";
 
 const RegisterPage = () => {
   const initialData = {
@@ -49,6 +50,11 @@ const RegisterPage = () => {
   const [loading, setLoading] = useState(false);
   const [isPasswordGenerated, setIsPasswordGenerated] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+
+  const redirect = useMemo(
+    () => (typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("redirect") : null),
+    [],
+  );
 
   const handleChange = (
     e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
@@ -104,7 +110,11 @@ const RegisterPage = () => {
       }
 
       alert("Account created successfully!");
-      window.location.href = "/";
+      const safeRedirect = getSafeRedirect(redirect);
+      const target = safeRedirect
+        ? `/?redirect=${encodeURIComponent(safeRedirect)}`
+        : "/";
+      window.location.href = target;
     } catch (err) {
       console.error(err);
       setError("Server error.");
@@ -440,7 +450,6 @@ const RegisterPage = () => {
             </section>
 
             <Button
-              onClick={() => console.log("Ss")}
               loading={loading}
               text="Create Account"
             />
@@ -449,7 +458,7 @@ const RegisterPage = () => {
           <div className="mt-8 text-center text-sm text-gray-500">
             Already have an account?{" "}
             <Link
-              href="/"
+              href={redirect ? `/?redirect=${encodeURIComponent(redirect)}` : "/"}
               className="font-semibold text-primary hover:text-tech-primary transition"
             >
               Sign In

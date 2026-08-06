@@ -2,7 +2,11 @@ import { LogIn } from "lucide-react";
 import { Logo } from "./Logo";
 import Link from "next/link";
 
-function IfNoAccess() {
+function IfNoAccess({ redirect }: { redirect?: string | null }) {
+  const loginHref = redirect
+    ? `/?redirect=${encodeURIComponent(redirect)}`
+    : "/";
+
   return (
     <div>
       <Logo />
@@ -17,7 +21,7 @@ function IfNoAccess() {
             access to Techinika services.
           </p>
           <Link
-            href="/"
+            href={loginHref}
             className="inline-flex items-center justify-center py-3 px-8 rounded-lg shadow-xl text-xl font-bold text-white transition duration-200 bg-red-600 hover:bg-red-700 focus:outline-none focus:ring-4 focus:ring-red-300"
           >
             <LogIn className="h-6 w-6 mr-3" />

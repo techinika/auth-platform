@@ -204,7 +204,6 @@ const ChangePasswordPage = () => {
             </button>
 
             <Button
-              onClick={() => console.log("Ss")}
               loading={loading}
               text="Update Password"
             />

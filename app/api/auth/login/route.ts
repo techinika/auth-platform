@@ -1,10 +1,18 @@
 import supabase from "@/supabase/supabase";
 import { NextResponse } from "next/server";
+import { isRateLimited, rateLimitKey } from "@/lib/rate-limit";
 
 const isProduction = process.env.NODE_ENV === "production";
-const cookieDomain = isProduction ? process.env.NEXT_PUBLIC_COOKIE_DOMAIN : undefined;
+const cookieDomain = isProduction ? (process.env.NEXT_PUBLIC_COOKIE_DOMAIN || ".techinika.com") : undefined;
 
 export async function POST(req: Request) {
+  if (isRateLimited(rateLimitKey(req, "login"))) {
+    return NextResponse.json(
+      { error: "Too many attempts. Please try again later." },
+      { status: 429 },
+    );
+  }
+
   const { email, password } = await req.json();
 
   const { data, error } = await supabase.auth.signInWithPassword({

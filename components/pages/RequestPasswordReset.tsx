@@ -107,7 +107,6 @@ const RequestPassReset = () => {
             </div>
 
             <Button
-              onClick={() => console.log("Ss")}
               loading={loading}
               text="Send Reset Link"
             />

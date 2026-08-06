@@ -25,6 +25,7 @@ import Button from "../ui/button";
 import Link from "next/link";
 import { Role, UpdateMessage } from "@/types/role";
 import Loading from "@/app/loading";
+import { getSafeRedirect } from "@/lib/redirect";
 
 export const ROLES: Role[] = [
   {
@@ -85,8 +86,13 @@ const StatusPage = () => {
   const [editXHandle, setEditXHandle] = useState("");
   const [editGithubHandle, setEditGithubHandle] = useState("");
   const [editLinkedinHandle, setEditLinkedinHandle] = useState("");
+  const [redirectParam, setRedirectParam] = useState<string | null>(null);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const rawRedirect = params.get("redirect");
+    setRedirectParam(rawRedirect);
+
     async function loadUser() {
       setLoading(true);
       const res = await fetch("/api/user/me", { credentials: "include" });
@@ -102,6 +108,13 @@ const StatusPage = () => {
       setName(a?.name ?? a?.username);
       setUserRole(a?.role);
       populateEditFields(a);
+
+      const safeRedirect = getSafeRedirect(rawRedirect);
+      if (safeRedirect && safeRedirect !== window.location.href) {
+        window.location.href = safeRedirect;
+        return;
+      }
+
       setLoading(false);
     }
 
@@ -233,7 +246,7 @@ const StatusPage = () => {
   if (loading) return <Loading />;
 
   if (!isLoggedIn) {
-    return <IfNoAccess />;
+    return <IfNoAccess redirect={redirectParam} />;
   }
 
   const profilePicUrl = author?.image_ref?.url || author?.image_url;
