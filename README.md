@@ -9,7 +9,7 @@ Centralized authentication for the Techinika ecosystem. Handles sign-in, sign-up
 - **Styling**: Tailwind CSS 4 + CSS Variables
 - **UI Components**: shadcn/ui (Radix UI primitives)
 - **Database**: Supabase (Auth + PostgreSQL)
-- **Email**: Comms worker (Resend) — password reset emails sent from `no-reply@techinika.com`
+- **Email**: Comms worker (Amazon SES) — password reset emails sent from `no-reply@techinika.com`
 
 ## Environment Setup
 
