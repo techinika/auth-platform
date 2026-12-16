@@ -5,6 +5,7 @@ import {
   filterAuthorByScopes,
   getAppByClientId,
   isTechinikaDomainApp,
+  touchAppLastUsed,
 } from "@/lib/apps-store";
 
 function isTechinikaOriginHeader(origin: string | null): boolean {
@@ -99,6 +100,8 @@ export async function GET(req: Request) {
       { status: 401, headers: corsHeaders },
     );
   }
+
+  await touchAppLastUsed(app.id);
 
   const scopedUser = filterAuthorByScopes(
     ctx.author,

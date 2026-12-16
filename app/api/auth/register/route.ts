@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
 import supabase, { supabaseAdmin } from "@/supabase/supabase";
 import { isAllowedSelfServiceRole } from "@/lib/roles";
-import { isRateLimited, rateLimitKey } from "@/lib/rate-limit";
-import { getCookieOptions } from "@/lib/origins";
+import { checkRateLimit, rateLimitKey } from "@/lib/rate-limit";
+import {
+  getCanonicalBaseUrl,
+  getCookieOptions,
+  isTrustedMutationOrigin,
+} from "@/lib/origins";
 import {
   isValidEmail,
   isValidOptionalHttpUrl,
@@ -10,10 +14,18 @@ import {
   normalizeEmail,
   validatePasswordStrength,
 } from "@/lib/validation";
+import { createUserSession } from "@/lib/sessions-store";
+import { createEmailVerificationToken } from "@/lib/verification-token";
+import { sendEmailVerificationEmail } from "@/lib/email";
+import { getSafeRedirect } from "@/lib/redirect";
 
 export async function POST(req: Request) {
+  if (!isTrustedMutationOrigin(req)) {
+    return NextResponse.json({ error: "Untrusted origin" }, { status: 403 });
+  }
+
   try {
-    if (isRateLimited(rateLimitKey(req, "register"))) {
+    if (await checkRateLimit(rateLimitKey(req, "register"))) {
       return NextResponse.json({ error: "Too many requests" }, { status: 429 });
     }
 
@@ -33,6 +45,7 @@ export async function POST(req: Request) {
       location,
       profilePicture,
       role,
+      redirect,
     } = body;
 
     const normalizedEmail = normalizeEmail(email);
@@ -80,16 +93,23 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid role" }, { status: 400 });
     }
 
+    const shouldVerifyEmail = Boolean(process.env.NEXT_PUBLIC_COMMS_WORKER_URL);
+
     const { data: signUpData, error: signUpError } =
       await supabaseAdmin.auth.admin.createUser({
         email: normalizedEmail,
         password,
-        email_confirm: true,
+        email_confirm: !shouldVerifyEmail,
       });
 
     if (signUpError || !signUpData.user) {
       return NextResponse.json(
-        { error: signUpError?.message || "Failed to create account" },
+        {
+          error:
+            signUpError?.message?.toLowerCase().includes("already")
+              ? "Could not complete registration. If you already have an account, please sign in or reset your password."
+              : signUpError?.message || "Failed to create account",
+        },
         { status: 400 },
       );
     }
@@ -132,6 +152,35 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: message }, { status: 400 });
     }
 
+    if (shouldVerifyEmail) {
+      const token = createEmailVerificationToken(userId, normalizedEmail);
+      const baseUrl = getCanonicalBaseUrl(req);
+      const safeRedirect = getSafeRedirect(redirect);
+      const verifyUrl = new URL(`${baseUrl}/verify-email`);
+      verifyUrl.searchParams.set("token", token);
+      if (safeRedirect) verifyUrl.searchParams.set("redirect", safeRedirect);
+
+      try {
+        await sendEmailVerificationEmail({
+          to: normalizedEmail,
+          verifyLink: verifyUrl.toString(),
+          name: name.trim(),
+        });
+      } catch (emailErr) {
+        console.error("Verification email failed:", emailErr);
+      }
+
+      return NextResponse.json(
+        {
+          success: true,
+          userId,
+          authenticated: false,
+          requiresEmailVerification: true,
+        },
+        { status: 200 },
+      );
+    }
+
     const { data: loginData } = await supabase.auth.signInWithPassword({
       email: normalizedEmail,
       password,
@@ -142,14 +191,20 @@ export async function POST(req: Request) {
         success: true,
         userId,
         authenticated: Boolean(loginData?.session),
+        requiresEmailVerification: false,
       },
       { status: 200 },
     );
 
     if (loginData?.session) {
       const cookieOpts = getCookieOptions(req, 60 * 60 * 24 * 7);
+      const trackedSession = await createUserSession({
+        userId,
+        req,
+      });
       response.cookies.set("sb-access-token", loginData.session.access_token, cookieOpts);
       response.cookies.set("sb-refresh-token", loginData.session.refresh_token, cookieOpts);
+      response.cookies.set("tk-session-id", trackedSession.id, cookieOpts);
     }
 
     return response;

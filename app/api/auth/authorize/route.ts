@@ -3,10 +3,13 @@ import { getAuthenticatedContext } from "@/lib/session";
 import {
   APP_SCOPES,
   getAppByClientId,
+  isRedirectAllowedForApp,
   isRedirectRegisteredByAnyApp,
+  isTechinikaDomainApp,
   issueAuthCode,
 } from "@/lib/apps-store";
 import { getSafeRedirect } from "@/lib/redirect";
+import { isTrustedMutationOrigin } from "@/lib/origins";
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -30,12 +33,17 @@ export async function GET(req: Request) {
       allowed_origins: app.allowed_origins,
       redirect_uris: app.redirect_uris,
       allowed_scopes: app.allowed_scopes,
+      requires_token: !isTechinikaDomainApp(app),
     },
     scopes: scopeDetails,
   });
 }
 
 export async function POST(req: Request) {
+  if (!isTrustedMutationOrigin(req)) {
+    return NextResponse.json({ error: "Untrusted origin" }, { status: 403 });
+  }
+
   try {
     const ctx = await getAuthenticatedContext(req);
     if (!ctx) {
@@ -47,9 +55,27 @@ export async function POST(req: Request) {
     const clientId = typeof body?.client_id === "string" ? body.client_id : "";
     const responseType =
       typeof body?.response_type === "string" ? body.response_type : "";
+    const codeChallenge =
+      typeof body?.code_challenge === "string" ? body.code_challenge.trim() : null;
+    const codeChallengeMethod =
+      typeof body?.code_challenge_method === "string"
+        ? body.code_challenge_method.trim()
+        : null;
 
-    let extraOrigins: string[] = [];
+    if (
+      codeChallengeMethod &&
+      codeChallengeMethod !== "S256" &&
+      codeChallengeMethod !== "plain"
+    ) {
+      return NextResponse.json(
+        { error: "Unsupported code_challenge_method" },
+        { status: 400 },
+      );
+    }
+
+    let safeRedirect: string | null = null;
     let app = null;
+
     if (clientId) {
       app = await getAppByClientId(clientId);
       if (!app || !app.is_active) {
@@ -58,12 +84,31 @@ export async function POST(req: Request) {
           { status: 400 },
         );
       }
-      extraOrigins = app.allowed_origins;
-    }
-
-    let safeRedirect = getSafeRedirect(rawRedirect, extraOrigins);
-    if (!safeRedirect && rawRedirect && (await isRedirectRegisteredByAnyApp(rawRedirect))) {
-      safeRedirect = rawRedirect;
+      if (rawRedirect) {
+        if (isRedirectAllowedForApp(rawRedirect, app)) {
+          safeRedirect = rawRedirect;
+        } else {
+          safeRedirect = getSafeRedirect(rawRedirect, app.allowed_origins);
+          // For external apps or when explicit redirect doesn't match app origins/URIs, reject
+          if (safeRedirect && !isRedirectAllowedForApp(safeRedirect, app)) {
+            const parsed = new URL(safeRedirect, "https://auth.techinika.com");
+            if (!app.allowed_origins.includes(parsed.origin)) {
+              safeRedirect = null;
+            }
+          }
+        }
+        if (!safeRedirect) {
+          return NextResponse.json(
+            { error: "Redirect URI is not authorized for this application" },
+            { status: 400 },
+          );
+        }
+      }
+    } else if (rawRedirect) {
+      safeRedirect = getSafeRedirect(rawRedirect);
+      if (!safeRedirect && (await isRedirectRegisteredByAnyApp(rawRedirect))) {
+        safeRedirect = rawRedirect;
+      }
     }
 
     if (!safeRedirect) {
@@ -71,7 +116,13 @@ export async function POST(req: Request) {
     }
 
     if (responseType === "code" && app) {
-      const code = issueAuthCode(ctx.user.id, app.client_id);
+      const code = await issueAuthCode({
+        userId: ctx.user.id,
+        clientId: app.client_id,
+        redirectUri: safeRedirect,
+        codeChallenge,
+        codeChallengeMethod: codeChallenge ? codeChallengeMethod || "S256" : null,
+      });
       const target = new URL(safeRedirect);
       target.searchParams.set("code", code);
       return NextResponse.json({ redirectUrl: target.toString() });

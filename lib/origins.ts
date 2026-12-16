@@ -63,9 +63,7 @@ export async function isTrustedOriginWithApps(
     const parsedOrigin = new URL(origin).origin;
     if (clientId) {
       const app = await getAppByClientId(clientId);
-      if (app && app.is_active && app.allowed_origins.includes(parsedOrigin)) {
-        return true;
-      }
+      return Boolean(app && app.is_active && app.allowed_origins.includes(parsedOrigin));
     }
     return await isOriginRegisteredByAnyApp(parsedOrigin);
   } catch {
@@ -158,4 +156,41 @@ export function getCookieOptions(req: Request, maxAge: number) {
     maxAge,
     sameSite: (isHttps ? "none" : "lax") as "none" | "lax",
   };
+}
+
+export function getCanonicalBaseUrl(req: Request): string {
+  const configured = process.env.NEXT_PUBLIC_BASE_URL?.trim();
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.origin;
+      }
+    } catch {
+      // ignore malformed env
+    }
+  }
+
+  const forwardedHost = (
+    req.headers.get("x-forwarded-host") ||
+    req.headers.get("host") ||
+    ""
+  ).trim();
+  const hostname = forwardedHost.split(":")[0].toLowerCase();
+  const proto =
+    req.headers.get("x-forwarded-proto") === "https" || req.url.startsWith("https://")
+      ? "https"
+      : "http";
+
+  if (
+    forwardedHost &&
+    (isTechinikaHostname(hostname) ||
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname.endsWith(".run.app"))
+  ) {
+    return `${proto}://${forwardedHost}`;
+  }
+
+  return "https://auth.techinika.com";
 }

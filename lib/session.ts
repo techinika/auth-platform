@@ -1,14 +1,22 @@
 import supabase from "@/supabase/supabase";
 import { findAuthorByAuthUserId, type AuthorRecord } from "./authors";
+import {
+  createUserSession,
+  getSessionById,
+  touchUserSession,
+} from "./sessions-store";
 
 export interface AuthenticatedContext {
   user: {
     id: string;
     email?: string;
     created_at?: string;
+    email_confirmed_at?: string | null;
   };
   author: AuthorRecord | null;
   accessToken: string;
+  sessionId: string | null;
+  newSessionId: string | null;
   refreshedSession: { access_token: string; refresh_token: string } | null;
 }
 
@@ -22,6 +30,9 @@ export async function getAuthenticatedContext(
 
   const refreshToken =
     req.headers.get("cookie")?.match(/sb-refresh-token=([^;]+)/)?.[1] || "";
+
+  const cookieSessionId =
+    req.headers.get("cookie")?.match(/tk-session-id=([^;]+)/)?.[1] || "";
 
   if (!accessToken && !refreshToken) {
     return null;
@@ -55,15 +66,44 @@ export async function getAuthenticatedContext(
   }
 
   const { author } = await findAuthorByAuthUserId(user.id);
+  if (author && author.active === false) {
+    return null;
+  }
+
+  let activeSessionId: string | null = null;
+  let newSessionId: string | null = null;
+
+  if (cookieSessionId) {
+    const existingSession = await getSessionById(cookieSessionId);
+    if (existingSession) {
+      if (existingSession.revoked_at || existingSession.user_id !== user.id) {
+        return null;
+      }
+      activeSessionId = existingSession.id;
+      await touchUserSession(existingSession);
+    } else {
+      const created = await createUserSession({ userId: user.id, req });
+      activeSessionId = created.id;
+      newSessionId = created.id;
+    }
+  } else {
+    const created = await createUserSession({ userId: user.id, req });
+    activeSessionId = created.id;
+    newSessionId = created.id;
+  }
 
   return {
     user: {
       id: user.id,
       email: user.email,
       created_at: user.created_at,
+      email_confirmed_at:
+        (user as { email_confirmed_at?: string | null }).email_confirmed_at ?? null,
     },
     author,
     accessToken: activeAccessToken,
+    sessionId: activeSessionId,
+    newSessionId,
     refreshedSession,
   };
 }

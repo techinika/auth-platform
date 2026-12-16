@@ -48,6 +48,7 @@ export interface AuthAppRecord {
   owner_id: string | null;
   is_active: boolean;
   is_system?: boolean;
+  last_used_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -66,6 +67,7 @@ export interface PublicAuthApp {
   is_active: boolean;
   is_system: boolean;
   requires_token: boolean;
+  last_used_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -87,9 +89,12 @@ export function isTechinikaDomainApp(app: {
 }
 
 interface AuthCodeEntry {
-  code: string;
+  codeHash: string;
   userId: string;
   clientId: string;
+  redirectUri: string | null;
+  codeChallenge: string | null;
+  codeChallengeMethod: string | null;
   expiresAt: number;
 }
 
@@ -97,6 +102,7 @@ const globalAppsStore = globalThis as unknown as {
   __techinikaAppsMap?: Map<string, AuthAppRecord>;
   __techinikaAuthCodes?: Map<string, AuthCodeEntry>;
   __techinikaAppsDbDisabled?: boolean;
+  __techinikaCodesDbDisabled?: boolean;
 };
 
 function hashSecret(secret: string): string {
@@ -221,6 +227,7 @@ export function toPublicApp(app: AuthAppRecord): PublicAuthApp {
     is_active: app.is_active,
     is_system: Boolean(app.is_system),
     requires_token: !isTechinikaDomainApp(app),
+    last_used_at: app.last_used_at || null,
     created_at: app.created_at,
     updated_at: app.updated_at,
   };
@@ -245,6 +252,15 @@ function isMissingTableError(err: { code?: string; message?: string } | null): b
     err.code === "42P01" ||
     err.code === "PGRST205" ||
     Boolean(err.message?.includes("auth_apps"))
+  );
+}
+
+function isMissingCodesTableError(err: { code?: string; message?: string } | null): boolean {
+  if (!err) return false;
+  return (
+    err.code === "42P01" ||
+    err.code === "PGRST205" ||
+    Boolean(err.message?.includes("auth_codes"))
   );
 }
 
@@ -472,31 +488,137 @@ export function verifyAppSecret(app: AuthAppRecord, candidateSecret: string): bo
   return crypto.timingSafeEqual(a, b);
 }
 
-export function issueAuthCode(userId: string, clientId: string): string {
+export async function touchAppLastUsed(appId: string): Promise<void> {
+  const now = new Date().toISOString();
+  if (isSupabaseConfigured && !globalAppsStore.__techinikaAppsDbDisabled) {
+    await supabaseAdmin
+      .from("auth_apps")
+      .update({ last_used_at: now })
+      .eq("id", appId)
+      .then(() => {}, () => {});
+  }
+  const mem = getMemoryAppsMap().get(appId);
+  if (mem) mem.last_used_at = now;
+}
+
+export async function issueAuthCode(opts: {
+  userId: string;
+  clientId: string;
+  redirectUri?: string | null;
+  codeChallenge?: string | null;
+  codeChallengeMethod?: string | null;
+}): Promise<string> {
+  const code = `tkc_${crypto.randomBytes(20).toString("hex")}`;
+  const codeHash = hashSecret(code);
+  const expiresAtMs = Date.now() + 60_000;
+  const expiresAtIso = new Date(expiresAtMs).toISOString();
+
+  if (isSupabaseConfigured && !globalAppsStore.__techinikaCodesDbDisabled) {
+    const { error } = await supabaseAdmin.from("auth_codes").insert({
+      code_hash: codeHash,
+      user_id: opts.userId,
+      client_id: opts.clientId,
+      redirect_uri: opts.redirectUri || null,
+      code_challenge: opts.codeChallenge || null,
+      code_challenge_method: opts.codeChallengeMethod || null,
+      expires_at: expiresAtIso,
+    });
+    if (!error) return code;
+    if (isMissingCodesTableError(error)) {
+      globalAppsStore.__techinikaCodesDbDisabled = true;
+    }
+  }
+
   const map = getCodesMap();
   const now = Date.now();
   for (const [k, entry] of map.entries()) {
     if (entry.expiresAt <= now) map.delete(k);
   }
-  const code = `tkc_${crypto.randomBytes(20).toString("hex")}`;
-  map.set(code, {
-    code,
-    userId,
-    clientId,
-    expiresAt: now + 60_000,
+  map.set(codeHash, {
+    codeHash,
+    userId: opts.userId,
+    clientId: opts.clientId,
+    redirectUri: opts.redirectUri || null,
+    codeChallenge: opts.codeChallenge || null,
+    codeChallengeMethod: opts.codeChallengeMethod || null,
+    expiresAt: expiresAtMs,
   });
   return code;
 }
 
-export function consumeAuthCode(
-  code: string,
-  clientId: string,
-): { userId: string } | null {
+function verifyPkce(
+  codeChallenge: string | null,
+  method: string | null,
+  codeVerifier: string | null | undefined,
+): boolean {
+  if (!codeChallenge) return true;
+  if (!codeVerifier) return false;
+  if (method === "S256") {
+    const digest = crypto
+      .createHash("sha256")
+      .update(codeVerifier)
+      .digest("base64url");
+    return digest === codeChallenge;
+  }
+  if (!method || method === "plain") {
+    return codeVerifier === codeChallenge;
+  }
+  return false;
+}
+
+export async function consumeAuthCode(opts: {
+  code: string;
+  clientId: string;
+  redirectUri?: string | null;
+  codeVerifier?: string | null;
+}): Promise<{ userId: string } | null> {
+  const codeHash = hashSecret(opts.code);
+  const nowIso = new Date().toISOString();
+
+  if (isSupabaseConfigured && !globalAppsStore.__techinikaCodesDbDisabled) {
+    const { data, error } = await supabaseAdmin
+      .from("auth_codes")
+      .update({ consumed_at: nowIso })
+      .eq("code_hash", codeHash)
+      .eq("client_id", opts.clientId)
+      .is("consumed_at", null)
+      .select("*")
+      .maybeSingle();
+
+    if (!error) {
+      if (!data) return null;
+      const row = data as {
+        user_id: string;
+        redirect_uri: string | null;
+        code_challenge: string | null;
+        code_challenge_method: string | null;
+        expires_at: string;
+      };
+      if (Date.parse(row.expires_at) <= Date.now()) return null;
+      if (row.redirect_uri && opts.redirectUri && row.redirect_uri !== opts.redirectUri) {
+        return null;
+      }
+      if (!verifyPkce(row.code_challenge, row.code_challenge_method, opts.codeVerifier)) {
+        return null;
+      }
+      return { userId: row.user_id };
+    }
+    if (isMissingCodesTableError(error)) {
+      globalAppsStore.__techinikaCodesDbDisabled = true;
+    }
+  }
+
   const map = getCodesMap();
-  const entry = map.get(code);
+  const entry = map.get(codeHash);
   if (!entry) return null;
-  map.delete(code);
-  if (entry.expiresAt <= Date.now() || entry.clientId !== clientId) {
+  map.delete(codeHash);
+  if (entry.expiresAt <= Date.now() || entry.clientId !== opts.clientId) {
+    return null;
+  }
+  if (entry.redirectUri && opts.redirectUri && entry.redirectUri !== opts.redirectUri) {
+    return null;
+  }
+  if (!verifyPkce(entry.codeChallenge, entry.codeChallengeMethod, opts.codeVerifier)) {
     return null;
   }
   return { userId: entry.userId };
@@ -547,6 +669,29 @@ export function filterAuthorByScopes(
   return payload;
 }
 
+export function isRedirectAllowedForApp(rawUrl: string, app: AuthAppRecord): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    if (!app.is_active) return false;
+    if (app.allowed_origins.includes(parsed.origin)) return true;
+    return app.redirect_uris.some((uri) => {
+      try {
+        const allowed = new URL(uri);
+        return (
+          allowed.origin === parsed.origin &&
+          (parsed.pathname === allowed.pathname ||
+            parsed.pathname.startsWith(allowed.pathname.replace(/\/+$/, "") + "/"))
+        );
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
 export async function isOriginRegisteredByAnyApp(origin: string): Promise<boolean> {
   try {
     const parsedOrigin = new URL(origin).origin;
@@ -564,22 +709,7 @@ export async function isRedirectRegisteredByAnyApp(rawUrl: string): Promise<bool
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
     const apps = await listAllApps();
-    return apps.some((app) => {
-      if (!app.is_active) return false;
-      if (app.allowed_origins.includes(parsed.origin)) return true;
-      return app.redirect_uris.some((uri) => {
-        try {
-          const allowed = new URL(uri);
-          return (
-            allowed.origin === parsed.origin &&
-            (parsed.pathname === allowed.pathname ||
-              parsed.pathname.startsWith(allowed.pathname.replace(/\/+$/, "") + "/"))
-          );
-        } catch {
-          return false;
-        }
-      });
-    });
+    return apps.some((app) => isRedirectAllowedForApp(rawUrl, app));
   } catch {
     return false;
   }

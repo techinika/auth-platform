@@ -1,22 +1,31 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/supabase/supabase";
 import { sendPasswordResetEmail } from "@/lib/email";
-import { isRateLimited, rateLimitKey } from "@/lib/rate-limit";
+import { checkRateLimit, rateLimitKey } from "@/lib/rate-limit";
 import { getSafeRedirect } from "@/lib/redirect";
 import { isValidEmail, normalizeEmail } from "@/lib/validation";
+import { getCanonicalBaseUrl, isTrustedMutationOrigin } from "@/lib/origins";
 
 export async function POST(req: Request) {
+  if (!isTrustedMutationOrigin(req)) {
+    return NextResponse.json({ error: "Untrusted origin" }, { status: 403 });
+  }
+
   try {
-    if (isRateLimited(rateLimitKey(req, "reset"))) {
+    const body = await req.json();
+    const normalizedEmail = normalizeEmail(body?.email);
+    const safeRedirect = getSafeRedirect(body?.redirect);
+
+    if (
+      (await checkRateLimit(rateLimitKey(req, "reset"))) ||
+      (normalizedEmail &&
+        (await checkRateLimit(rateLimitKey(req, "reset-acct", normalizedEmail), 5)))
+    ) {
       return NextResponse.json(
         { error: "Too many requests" },
         { status: 429 },
       );
     }
-
-    const body = await req.json();
-    const normalizedEmail = normalizeEmail(body?.email);
-    const safeRedirect = getSafeRedirect(body?.redirect);
 
     if (!isValidEmail(normalizedEmail)) {
       return NextResponse.json(
@@ -25,7 +34,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000";
+    const baseUrl = getCanonicalBaseUrl(req);
     const redirectTo = safeRedirect
       ? `${baseUrl}/change-password?redirect=${encodeURIComponent(safeRedirect)}`
       : `${baseUrl}/change-password`;
@@ -39,7 +48,6 @@ export async function POST(req: Request) {
     });
 
     if (error) {
-      // Do not reveal whether the account exists — report success either way.
       console.error("Failed to generate recovery link:", error);
       return NextResponse.json({ message: "Password reset email sent" });
     }

@@ -70,10 +70,10 @@ export const Logo = ({
               Register
             </Link>
             <Link
-              href="/reset-password"
+              href="/docs"
               className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
             >
-              Reset Password
+              API Docs
             </Link>
             <Link
               href="/status"

@@ -65,7 +65,16 @@ export async function PATCH(req: Request) {
     if (lang !== undefined && typeof lang === "string" && lang.trim()) {
       updateFields.lang = lang.trim().slice(0, 10);
     }
-    if (image_url !== undefined) updateFields.image_url = image_url || null;
+    if (image_url !== undefined) {
+      const nextUrl = typeof image_url === "string" ? image_url.trim() || null : null;
+      updateFields.image_url = nextUrl;
+      if (!nextUrl || (ctx.author?.image_ref && ctx.author.image_ref.url !== nextUrl)) {
+        updateFields.image_ref = null;
+      }
+    }
+    if (body.image_ref === null) {
+      updateFields.image_ref = null;
+    }
     if (external_link !== undefined) updateFields.external_link = external_link || null;
     if (x_handle !== undefined) updateFields.x_handle = x_handle || null;
     if (github_handle !== undefined) updateFields.github_handle = github_handle || null;

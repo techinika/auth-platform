@@ -29,18 +29,23 @@ export async function GET(req: Request) {
       { headers: corsHeaders },
     );
 
-    if (ctx.refreshedSession) {
+    if (ctx.refreshedSession || ctx.newSessionId) {
       const cookieOpts = getCookieOptions(req, 60 * 60 * 24 * 7);
-      response.cookies.set(
-        "sb-access-token",
-        ctx.refreshedSession.access_token,
-        cookieOpts,
-      );
-      response.cookies.set(
-        "sb-refresh-token",
-        ctx.refreshedSession.refresh_token,
-        cookieOpts,
-      );
+      if (ctx.refreshedSession) {
+        response.cookies.set(
+          "sb-access-token",
+          ctx.refreshedSession.access_token,
+          cookieOpts,
+        );
+        response.cookies.set(
+          "sb-refresh-token",
+          ctx.refreshedSession.refresh_token,
+          cookieOpts,
+        );
+      }
+      if (ctx.newSessionId) {
+        response.cookies.set("tk-session-id", ctx.newSessionId, cookieOpts);
+      }
     }
 
     return response;

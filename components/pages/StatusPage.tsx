@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   LayoutGrid,
   User,
@@ -25,6 +26,12 @@ import {
   Users,
   HelpCircle,
   BookOpen,
+  Monitor,
+  Smartphone,
+  Tablet,
+  Globe,
+  Upload,
+  FileText,
 } from "lucide-react";
 import { Logo, type ConsoleTab } from "../parts/Logo";
 import IfNoAccess from "../parts/IfNoAccess";
@@ -103,6 +110,20 @@ interface ConnectedApp {
   is_system: boolean;
   requires_token?: boolean;
   can_manage: boolean;
+  last_used_at?: string | null;
+}
+
+interface DeviceSession {
+  id: string;
+  device_name: string;
+  device_type: "desktop" | "mobile" | "tablet" | "unknown";
+  browser: string;
+  os: string;
+  ip_address: string | null;
+  client_app_name: string | null;
+  created_at: string;
+  last_active_at: string;
+  is_current: boolean;
 }
 
 interface BannerMessage {
@@ -136,13 +157,36 @@ function isTechinikaDomainOrigin(rawUrl: string): boolean {
   }
 }
 
+function formatRelativeTime(isoString?: string | null, emptyLabel = "Never"): string {
+  if (!isoString) return emptyLabel;
+  const ms = Date.parse(isoString);
+  if (!Number.isFinite(ms)) return emptyLabel;
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return "Just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return `${days}d ago`;
+  return new Date(ms).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
 const StatusPage = () => {
   const [loading, setLoading] = useState(true);
   const [isLoggedIn, setIsLoggedIn] = useState(true);
   const [activeTab, setActiveTab] = useState<ConsoleTab>("overview");
   const [redirectParam, setRedirectParam] = useState<string | null>(null);
 
-  const [authUser, setAuthUser] = useState<{ id: string; email?: string } | null>(null);
+  const [authUser, setAuthUser] = useState<{
+    id: string;
+    email?: string;
+    email_confirmed_at?: string | null;
+  } | null>(null);
   const [author, setAuthor] = useState<AuthorProfile | null>(null);
   const [avatarFailed, setAvatarFailed] = useState(false);
 
@@ -161,6 +205,9 @@ const StatusPage = () => {
   const [editRole, setEditRole] = useState("reader");
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileMsg, setProfileMsg] = useState<BannerMessage | null>(null);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [avatarRemoving, setAvatarRemoving] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   // Apps state
   const [apps, setApps] = useState<ConnectedApp[]>([]);
@@ -197,6 +244,13 @@ const StatusPage = () => {
   const [passwordMsg, setPasswordMsg] = useState<BannerMessage | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
 
+  // Active sessions & devices state
+  const [sessions, setSessions] = useState<DeviceSession[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionMsg, setSessionMsg] = useState<BannerMessage | null>(null);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revokingOthers, setRevokingOthers] = useState(false);
+
   const populateProfileForm = useCallback((a: AuthorProfile | null) => {
     setEditName(a?.name ?? "");
     setEditUsername(a?.username ?? "");
@@ -229,11 +283,28 @@ const StatusPage = () => {
     }
   }, []);
 
+  const loadSessions = useCallback(async () => {
+    setSessionsLoading(true);
+    try {
+      const res = await fetch("/api/user/sessions", { credentials: "include" });
+      if (res.ok) {
+        const data = await res.json();
+        setSessions(data.sessions || []);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const rawRedirect = params.get("redirect");
     const clientId = params.get("client_id");
     const responseType = params.get("response_type");
+    const codeChallenge = params.get("code_challenge");
+    const codeChallengeMethod = params.get("code_challenge_method");
     const safeRedirect = getSafeRedirect(rawRedirect);
 
     async function loadSession() {
@@ -254,6 +325,20 @@ const StatusPage = () => {
         populateProfileForm(a);
 
         if (rawRedirect) {
+          if (clientId) {
+            const infoRes = await fetch(
+              `/api/auth/authorize?client_id=${encodeURIComponent(clientId)}`,
+              { credentials: "include" },
+            );
+            if (infoRes.ok) {
+              const infoData = await infoRes.json();
+              if (infoData?.app?.requires_token) {
+                window.location.href = `/?${params.toString()}`;
+                return;
+              }
+            }
+          }
+
           const authRes = await fetch("/api/auth/authorize", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -262,6 +347,8 @@ const StatusPage = () => {
               redirect: rawRedirect,
               client_id: clientId,
               response_type: responseType,
+              code_challenge: codeChallenge,
+              code_challenge_method: codeChallengeMethod,
             }),
           });
           if (authRes.ok) {
@@ -277,7 +364,7 @@ const StatusPage = () => {
           }
         }
 
-        await loadApps();
+        await Promise.all([loadApps(), loadSessions()]);
       } catch {
         setIsLoggedIn(false);
       } finally {
@@ -286,7 +373,7 @@ const StatusPage = () => {
     }
 
     loadSession();
-  }, [loadApps, populateProfileForm]);
+  }, [loadApps, loadSessions, populateProfileForm]);
 
   const handleCopy = async (label: string, value: string) => {
     try {
@@ -345,6 +432,107 @@ const StatusPage = () => {
       setProfileMsg({ type: "error", text: "Network error while saving profile." });
     } finally {
       setProfileSaving(false);
+    }
+  };
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    const allowedTypes = new Set([
+      "image/png",
+      "image/jpeg",
+      "image/jpg",
+      "image/webp",
+      "image/gif",
+      "image/avif",
+    ]);
+    if (file.type && !allowedTypes.has(file.type.toLowerCase())) {
+      setProfileMsg({
+        type: "error",
+        text: "Please select a PNG, JPG, WebP, GIF, or AVIF image.",
+      });
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setProfileMsg({
+        type: "error",
+        text: "Profile photo must be 5 MB or smaller.",
+      });
+      return;
+    }
+
+    setAvatarUploading(true);
+    setProfileMsg(null);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const res = await fetch("/api/user/avatar", {
+        method: "POST",
+        credentials: "include",
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setProfileMsg({
+          type: "error",
+          text: data.error || "Could not upload profile photo.",
+        });
+        return;
+      }
+
+      const updated = data.author as AuthorProfile;
+      setAuthor(updated);
+      setAvatarFailed(false);
+      setEditImageUrl(updated?.image_ref?.url || updated?.image_url || data.asset?.url || "");
+      setProfileMsg({
+        type: "success",
+        text: "Profile photo uploaded and linked to your account.",
+      });
+    } catch {
+      setProfileMsg({
+        type: "error",
+        text: "Network error while uploading profile photo.",
+      });
+    } finally {
+      setAvatarUploading(false);
+    }
+  };
+
+  const handleAvatarRemove = async () => {
+    setAvatarRemoving(true);
+    setProfileMsg(null);
+    try {
+      const res = await fetch("/api/user/avatar", {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setProfileMsg({
+          type: "error",
+          text: data.error || "Could not remove profile photo.",
+        });
+        return;
+      }
+      const updated = data.author as AuthorProfile;
+      setAuthor(updated);
+      setAvatarFailed(false);
+      setEditImageUrl("");
+      setProfileMsg({
+        type: "success",
+        text: "Profile photo removed.",
+      });
+    } catch {
+      setProfileMsg({
+        type: "error",
+        text: "Network error removing profile photo.",
+      });
+    } finally {
+      setAvatarRemoving(false);
     }
   };
 
@@ -593,13 +781,81 @@ const StatusPage = () => {
         setConfirmPassword("");
         setPasswordMsg({
           type: "success",
-          text: "Your password has been updated.",
+          text: "Your password has been updated and all other sessions have been signed out.",
         });
+        await loadSessions();
       }
     } catch {
       setPasswordMsg({ type: "error", text: "Network error updating password." });
     } finally {
       setPasswordSaving(false);
+    }
+  };
+
+  const handleRevokeSession = async (sessionId: string) => {
+    setSessionMsg(null);
+    setRevokingId(sessionId);
+    try {
+      const res = await fetch(`/api/user/sessions/${encodeURIComponent(sessionId)}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setSessionMsg({
+          type: "error",
+          text: data.error || "Could not revoke session.",
+        });
+        return;
+      }
+      if (data.signedOutCurrent) {
+        setIsLoggedIn(false);
+        window.location.assign("/");
+        return;
+      }
+      setSessionMsg({
+        type: "success",
+        text: "Device session has been signed out.",
+      });
+      await loadSessions();
+    } catch {
+      setSessionMsg({
+        type: "error",
+        text: "Network error revoking session.",
+      });
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
+  const handleRevokeOtherSessions = async () => {
+    setSessionMsg(null);
+    setRevokingOthers(true);
+    try {
+      const res = await fetch("/api/user/sessions/revoke-others", {
+        method: "POST",
+        credentials: "include",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setSessionMsg({
+          type: "error",
+          text: data.error || "Could not sign out other devices.",
+        });
+        return;
+      }
+      setSessionMsg({
+        type: "success",
+        text: data.message || "All other sessions have been signed out.",
+      });
+      await loadSessions();
+    } catch {
+      setSessionMsg({
+        type: "error",
+        text: "Network error signing out other devices.",
+      });
+    } finally {
+      setRevokingOthers(false);
     }
   };
 
@@ -721,12 +977,21 @@ const StatusPage = () => {
             })}
           </nav>
 
-          <div className="pt-6 border-t border-slate-200">
-            <div className="text-xs font-medium text-slate-900 truncate">
-              {displayName}
-            </div>
-            <div className="text-xs text-slate-500 truncate mt-0.5">
-              {displayEmail}
+          <div className="pt-6 border-t border-slate-200 space-y-3">
+            <Link
+              href="/docs"
+              className="w-full min-h-[40px] flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-white border border-transparent hover:border-slate-200 transition-colors"
+            >
+              <FileText className="h-4 w-4 shrink-0" />
+              <span>API Docs</span>
+            </Link>
+            <div>
+              <div className="text-xs font-medium text-slate-900 truncate">
+                {displayName}
+              </div>
+              <div className="text-xs text-slate-500 truncate mt-0.5">
+                {displayEmail}
+              </div>
             </div>
           </div>
         </aside>
@@ -966,6 +1231,68 @@ const StatusPage = () => {
               )}
 
               <form onSubmit={handleProfileSave} className="space-y-6">
+                {/* Profile Photo Upload */}
+                <div className="p-4 sm:p-5 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-4 min-w-0">
+                    {profilePicUrl && !avatarFailed ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={profilePicUrl}
+                        alt={displayName}
+                        referrerPolicy="no-referrer"
+                        onError={() => setAvatarFailed(true)}
+                        className="w-16 h-16 rounded-full object-cover border border-slate-200 shrink-0 bg-white"
+                      />
+                    ) : (
+                      <div className="w-16 h-16 rounded-full bg-blue-600 text-white font-bold text-lg flex items-center justify-center shrink-0">
+                        {initials}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-900">
+                        Profile Photo
+                      </div>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        Upload a PNG, JPG, WebP, GIF, or AVIF image up to 5 MB.
+                      </p>
+                      {author?.image_ref?.id && (
+                        <div className="text-[11px] font-mono text-slate-500 mt-1 truncate">
+                          Linked asset: {author.image_ref.id}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                      onChange={handleAvatarUpload}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => avatarInputRef.current?.click()}
+                      disabled={avatarUploading || avatarRemoving}
+                      className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-800 transition-colors disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <Upload className="h-4 w-4 text-blue-600" />
+                      <span>{avatarUploading ? "Uploading..." : "Upload Photo"}</span>
+                    </button>
+                    {profilePicUrl && (
+                      <button
+                        type="button"
+                        onClick={handleAvatarRemove}
+                        disabled={avatarUploading || avatarRemoving}
+                        className="min-h-[44px] px-3.5 py-2 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs sm:text-sm font-medium transition-colors disabled:opacity-60 whitespace-nowrap"
+                      >
+                        {avatarRemoving ? "Removing..." : "Remove"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm font-medium text-slate-700 mb-1.5">
@@ -1186,16 +1513,25 @@ const StatusPage = () => {
                     Configure authorized origin URLs, manage client tokens, and control permitted data scopes.
                   </p>
                 </div>
-                {!appFormOpen && (
-                  <button
-                    type="button"
-                    onClick={openNewAppForm}
-                    className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-sm font-semibold text-white transition-colors whitespace-nowrap"
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <Link
+                    href="/docs"
+                    className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-800 transition-colors whitespace-nowrap"
                   >
-                    <Plus className="h-4 w-4" />
-                    <span>Configure New App</span>
-                  </button>
-                )}
+                    <FileText className="h-4 w-4 text-blue-600" />
+                    <span>API Docs</span>
+                  </Link>
+                  {!appFormOpen && (
+                    <button
+                      type="button"
+                      onClick={openNewAppForm}
+                      className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-sm font-semibold text-white transition-colors whitespace-nowrap"
+                    >
+                      <Plus className="h-4 w-4" />
+                      <span>Configure New App</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Domain & Token Policy Notice */}
@@ -1553,6 +1889,7 @@ const StatusPage = () => {
                           <th className="px-4 py-3 font-semibold">Token Policy</th>
                           <th className="px-4 py-3 font-semibold">Client ID</th>
                           <th className="px-4 py-3 font-semibold">Client Token</th>
+                          <th className="px-4 py-3 font-semibold">Last Used</th>
                           <th className="px-4 py-3 font-semibold text-right">Actions</th>
                         </tr>
                       </thead>
@@ -1606,6 +1943,9 @@ const StatusPage = () => {
                               </td>
                               <td className="px-4 py-3 whitespace-nowrap font-mono text-slate-600">
                                 {app.client_secret_prefix || "tka_sec_..."}
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap text-slate-600">
+                                {formatRelativeTime(app.last_used_at, "Never")}
                               </td>
                               <td className="px-4 py-3 whitespace-nowrap text-right">
                                 <button
@@ -1770,6 +2110,9 @@ const StatusPage = () => {
                           <div className="font-mono text-[11px] text-slate-500 mt-1">
                             Token: {app.client_secret_prefix || "tka_sec_..."}
                           </div>
+                          <div className="text-[11px] text-slate-500 mt-1">
+                            Last used: {formatRelativeTime(app.last_used_at, "Never")}
+                          </div>
                         </div>
 
                         <div>
@@ -1897,7 +2240,7 @@ const { authenticated, user } = await res.json();`}
                   Review your active identity session and update your password.
                 </p>
 
-                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-slate-200 text-sm">
+                <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-4 border-t border-slate-200 text-sm">
                   <div>
                     <dt className="text-xs text-slate-500">Signed-in Email</dt>
                     <dd className="font-medium text-slate-900 mt-0.5">
@@ -1906,8 +2249,22 @@ const { authenticated, user } = await res.json();`}
                   </div>
                   <div>
                     <dt className="text-xs text-slate-500">Account Status</dt>
-                    <dd className="font-medium text-emerald-700 mt-0.5">
+                    <dd
+                      className={`font-medium mt-0.5 ${
+                        author?.active === false ? "text-red-700" : "text-emerald-700"
+                      }`}
+                    >
                       {author?.active === false ? "Inactive" : "Active"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-slate-500">Email Verification</dt>
+                    <dd
+                      className={`font-medium mt-0.5 ${
+                        authUser?.email_confirmed_at ? "text-emerald-700" : "text-amber-700"
+                      }`}
+                    >
+                      {authUser?.email_confirmed_at ? "Verified" : "Unverified"}
                     </dd>
                   </div>
                   <div>
@@ -1923,6 +2280,119 @@ const { authenticated, user } = await res.json();`}
                     </dd>
                   </div>
                 </dl>
+              </section>
+
+              <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">
+                      Active Sessions &amp; Devices
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+                      Devices and browsers currently signed in to your Techinika account.
+                    </p>
+                  </div>
+                  {sessions.filter((s) => !s.is_current).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleRevokeOtherSessions}
+                      disabled={revokingOthers}
+                      className="min-h-[40px] px-3.5 py-2 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+                    >
+                      {revokingOthers ? "Signing out..." : "Sign out all other devices"}
+                    </button>
+                  )}
+                </div>
+
+                {sessionMsg && (
+                  <div
+                    className={`mb-4 p-3 rounded-lg border text-sm font-medium flex items-center gap-2 ${
+                      sessionMsg.type === "success"
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                        : "bg-red-50 border-red-200 text-red-700"
+                    }`}
+                    role="alert"
+                  >
+                    {sessionMsg.type === "success" ? (
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    ) : (
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                    )}
+                    <span>{sessionMsg.text}</span>
+                  </div>
+                )}
+
+                {sessionsLoading && sessions.length === 0 ? (
+                  <p className="text-sm text-slate-500">Loading active sessions...</p>
+                ) : sessions.length === 0 ? (
+                  <p className="text-sm text-slate-500">
+                    No active device sessions found.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-slate-200 border border-slate-200 rounded-xl">
+                    {sessions.map((session) => {
+                      const DeviceIcon =
+                        session.device_type === "mobile"
+                          ? Smartphone
+                          : session.device_type === "tablet"
+                            ? Tablet
+                            : session.device_type === "desktop"
+                              ? Monitor
+                              : Globe;
+                      const metaParts = [
+                        session.client_app_name,
+                        session.ip_address ? `IP ${session.ip_address}` : null,
+                        `Last active ${formatRelativeTime(session.last_active_at, "Just now")}`,
+                      ].filter(Boolean);
+
+                      return (
+                        <li
+                          key={session.id}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4"
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="h-9 w-9 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center text-slate-600 shrink-0 mt-0.5">
+                              <DeviceIcon className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span className="text-sm font-semibold text-slate-900">
+                                  {session.device_name}
+                                </span>
+                                {session.is_current && (
+                                  <>
+                                    <span className="text-slate-400 text-xs" aria-hidden="true">
+                                      ·
+                                    </span>
+                                    <span className="text-xs font-semibold text-emerald-700">
+                                      Current device
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                              <div className="text-xs text-slate-500 mt-0.5 break-words">
+                                {metaParts.join(" · ")}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleRevokeSession(session.id)}
+                            disabled={revokingId === session.id}
+                            className="min-h-[40px] px-3.5 py-1.5 rounded-lg border border-slate-200 hover:border-red-200 hover:bg-red-50 text-xs font-semibold text-slate-700 hover:text-red-600 transition-colors whitespace-nowrap self-start sm:self-center shrink-0 disabled:opacity-60"
+                          >
+                            {revokingId === session.id
+                              ? "Revoking..."
+                              : session.is_current
+                                ? "Sign Out"
+                                : "Revoke"}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </section>
 
               <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">

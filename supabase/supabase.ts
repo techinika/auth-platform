@@ -47,9 +47,21 @@ interface MockSession {
   userId: string;
 }
 
+interface MockAsset {
+  id: string;
+  created_at: string;
+  updated_at: string;
+  name: string;
+  url: string;
+  type: "image" | "video" | "doc";
+  views: number;
+  author_id: string | null;
+}
+
 interface MockStore {
   users: Map<string, MockUser>;
   authors: Map<string, MockAuthor>;
+  assets: Map<string, MockAsset>;
   sessionsByAccess: Map<string, MockSession>;
   sessionsByRefresh: Map<string, MockSession>;
 }
@@ -63,6 +75,7 @@ function getMockStore(): MockStore {
     globalForMock.__techinikaMockSupabase = {
       users: new Map<string, MockUser>(),
       authors: new Map<string, MockAuthor>(),
+      assets: new Map<string, MockAsset>(),
       sessionsByAccess: new Map<string, MockSession>(),
       sessionsByRefresh: new Map<string, MockSession>(),
     };
@@ -346,6 +359,63 @@ function createMockSupabaseClient(): SupabaseClient {
 
     from(table: string) {
       const store = getMockStore();
+      if (table === "assets") {
+        return {
+          insert(payload: Partial<MockAsset>) {
+            const name = String(payload.name || "");
+            const exists = Array.from(store.assets.values()).some(
+              (a) => a.name === name,
+            );
+            if (exists) {
+              return {
+                select: () => ({
+                  single: async () => ({
+                    data: null,
+                    error: { code: "23505", message: "Asset name already exists" },
+                  }),
+                }),
+              };
+            }
+            const now = new Date().toISOString();
+            const asset: MockAsset = {
+              id: payload.id || crypto.randomUUID(),
+              created_at: now,
+              updated_at: now,
+              name,
+              url: String(payload.url || ""),
+              type: (payload.type as MockAsset["type"]) || "image",
+              views: typeof payload.views === "number" ? payload.views : 0,
+              author_id: payload.author_id ?? null,
+            };
+            store.assets.set(asset.id, asset);
+            return {
+              select: () => ({
+                single: async () => ({ data: asset, error: null }),
+              }),
+            };
+          },
+          select() {
+            const filters: Array<{ col: string; val: string }> = [];
+            const builder = {
+              eq(col: string, val: string) {
+                filters.push({ col, val });
+                return builder;
+              },
+              async maybeSingle() {
+                const found =
+                  Array.from(store.assets.values()).find((a) =>
+                    filters.every(
+                      (f) => String((a as unknown as Record<string, unknown>)[f.col] ?? "") === f.val,
+                    ),
+                  ) || null;
+                return { data: found, error: null };
+              },
+            };
+            return builder;
+          },
+        };
+      }
+
       if (table !== "authors") {
         return {
           select() {
@@ -453,14 +523,37 @@ function createMockSupabaseClient(): SupabaseClient {
                   error: { code: "PGRST116", message: "Not found" },
                 };
               }
-              return { data: found, error: null };
+              const refId =
+                typeof found.image_ref === "string"
+                  ? found.image_ref
+                  : found.image_ref?.id;
+              const asset = refId ? store.assets.get(refId) : null;
+              return {
+                data: {
+                  ...found,
+                  image_ref: asset ? { id: asset.id, url: asset.url } : null,
+                },
+                error: null,
+              };
             },
             async maybeSingle() {
               const found =
                 Array.from(store.authors.values()).find((a) =>
                   matchAuthor(a, filters, orExpr),
                 ) || null;
-              return { data: found, error: null };
+              if (!found) return { data: null, error: null };
+              const refId =
+                typeof found.image_ref === "string"
+                  ? found.image_ref
+                  : found.image_ref?.id;
+              const asset = refId ? store.assets.get(refId) : null;
+              return {
+                data: {
+                  ...found,
+                  image_ref: asset ? { id: asset.id, url: asset.url } : null,
+                },
+                error: null,
+              };
             },
           };
           return builder;

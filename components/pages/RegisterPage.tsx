@@ -20,6 +20,8 @@ import {
   Users,
   HelpCircle,
   BookOpen,
+  MailCheck,
+  LogIn,
 } from "lucide-react";
 import Link from "next/link";
 import { Logo } from "../parts/Logo";
@@ -87,16 +89,28 @@ const RegisterPage = () => {
     name: string;
     allowed_origins: string[];
   } | null>(null);
+  const [verificationSentEmail, setVerificationSentEmail] = useState<string | null>(
+    null,
+  );
+  const [resendMessage, setResendMessage] = useState<string | null>(null);
 
   const queryParams = useMemo(() => {
     if (typeof window === "undefined") {
-      return { redirect: null, clientId: null, responseType: null };
+      return {
+        redirect: null,
+        clientId: null,
+        responseType: null,
+        codeChallenge: null,
+        codeChallengeMethod: null,
+      };
     }
     const params = new URLSearchParams(window.location.search);
     return {
       redirect: params.get("redirect"),
       clientId: params.get("client_id"),
       responseType: params.get("response_type"),
+      codeChallenge: params.get("code_challenge"),
+      codeChallengeMethod: params.get("code_challenge_method"),
     };
   }, []);
 
@@ -164,6 +178,7 @@ const RegisterPage = () => {
         body: JSON.stringify({
           ...formData,
           role: joinAs,
+          redirect: queryParams.redirect,
         }),
       });
 
@@ -171,6 +186,12 @@ const RegisterPage = () => {
 
       if (!res.ok) {
         setError(data.error || "Something went wrong.");
+        setLoading(false);
+        return;
+      }
+
+      if (data.requiresEmailVerification) {
+        setVerificationSentEmail(formData.email);
         setLoading(false);
         return;
       }
@@ -186,6 +207,8 @@ const RegisterPage = () => {
                 redirect: queryParams.redirect,
                 client_id: queryParams.clientId,
                 response_type: queryParams.responseType,
+                code_challenge: queryParams.codeChallenge,
+                code_challenge_method: queryParams.codeChallengeMethod,
               }),
             });
             if (authRes.ok) {
@@ -205,6 +228,10 @@ const RegisterPage = () => {
       if (queryParams.redirect) sp.set("redirect", queryParams.redirect);
       if (queryParams.clientId) sp.set("client_id", queryParams.clientId);
       if (queryParams.responseType) sp.set("response_type", queryParams.responseType);
+      if (queryParams.codeChallenge) sp.set("code_challenge", queryParams.codeChallenge);
+      if (queryParams.codeChallengeMethod) {
+        sp.set("code_challenge_method", queryParams.codeChallengeMethod);
+      }
       const qs = sp.toString();
       window.location.href = qs ? `/?${qs}` : "/";
     } catch (err) {
@@ -224,9 +251,67 @@ const RegisterPage = () => {
     if (queryParams.redirect) sp.set("redirect", queryParams.redirect);
     if (queryParams.clientId) sp.set("client_id", queryParams.clientId);
     if (queryParams.responseType) sp.set("response_type", queryParams.responseType);
+    if (queryParams.codeChallenge) sp.set("code_challenge", queryParams.codeChallenge);
+    if (queryParams.codeChallengeMethod) {
+      sp.set("code_challenge_method", queryParams.codeChallengeMethod);
+    }
     const qs = sp.toString();
     return qs ? `/?${qs}` : "/";
   })();
+
+  if (verificationSentEmail) {
+    return (
+      <div className="min-h-screen flex flex-col bg-slate-50">
+        <Logo />
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center">
+            <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto mb-4">
+              <MailCheck className="h-6 w-6" />
+            </div>
+            <h1 className="text-xl font-bold text-slate-900 mb-2">
+              Verify your email
+            </h1>
+            <p className="text-sm text-slate-600 mb-6 leading-relaxed">
+              We sent a verification link to <strong>{verificationSentEmail}</strong>.
+              Confirm your inbox before signing in.
+            </p>
+            {resendMessage && (
+              <p className="mb-4 text-xs font-medium text-emerald-700">
+                {resendMessage}
+              </p>
+            )}
+            <div className="space-y-3">
+              <Link
+                href={signInHref}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-5 rounded-lg text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 transition-colors"
+              >
+                <LogIn className="h-4 w-4" />
+                <span>Go to Sign In</span>
+              </Link>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await fetch("/api/auth/resend-verification", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      email: verificationSentEmail,
+                      redirect: queryParams.redirect,
+                    }),
+                  });
+                  const d = await res.json();
+                  setResendMessage(d.message || "Verification email resent.");
+                }}
+                className="w-full min-h-[44px] py-2.5 px-4 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Resend verification email
+              </button>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">

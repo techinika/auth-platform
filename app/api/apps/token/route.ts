@@ -5,9 +5,10 @@ import {
   consumeAuthCode,
   filterAuthorByScopes,
   getAppByClientId,
+  touchAppLastUsed,
   verifyAppSecret,
 } from "@/lib/apps-store";
-import { isRateLimited, rateLimitKey } from "@/lib/rate-limit";
+import { checkRateLimit, rateLimitKey } from "@/lib/rate-limit";
 
 function extractClientCredentials(
   req: Request,
@@ -40,7 +41,7 @@ function extractClientCredentials(
 }
 
 export async function POST(req: Request) {
-  if (isRateLimited(rateLimitKey(req, "apps-token"), 30)) {
+  if (await checkRateLimit(rateLimitKey(req, "apps-token"), 30)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   }
 
@@ -73,12 +74,21 @@ export async function POST(req: Request) {
     const code = typeof body.code === "string" ? body.code.trim() : "";
     const accessToken =
       typeof body.access_token === "string" ? body.access_token.trim() : "";
+    const redirectUri =
+      typeof body.redirect_uri === "string" ? body.redirect_uri.trim() : null;
+    const codeVerifier =
+      typeof body.code_verifier === "string" ? body.code_verifier.trim() : null;
 
     let userId: string | null = null;
     let userEmail: string | undefined;
 
     if (code) {
-      const consumed = consumeAuthCode(code, app.client_id);
+      const consumed = await consumeAuthCode({
+        code,
+        clientId: app.client_id,
+        redirectUri,
+        codeVerifier,
+      });
       if (!consumed) {
         return NextResponse.json(
           { error: "Invalid or expired authorization code" },
@@ -104,6 +114,15 @@ export async function POST(req: Request) {
     }
 
     const { author } = await findAuthorByAuthUserId(userId);
+    if (author && author.active === false) {
+      return NextResponse.json(
+        { error: "Account is inactive" },
+        { status: 403 },
+      );
+    }
+
+    await touchAppLastUsed(app.id);
+
     const scopedUser = filterAuthorByScopes(
       author,
       userEmail,
