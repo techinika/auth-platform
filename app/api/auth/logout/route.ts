@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/supabase/supabase";
 
 const isProduction = process.env.NODE_ENV === "production";
-const cookieDomain = isProduction ? (process.env.NEXT_PUBLIC_COOKIE_DOMAIN || ".techinika.com") : undefined;
+const cookieDomain = isProduction ? process.env.NEXT_PUBLIC_COOKIE_DOMAIN || undefined : undefined;
 
 export async function POST(req: Request) {
   const accessToken =
@@ -20,7 +20,7 @@ export async function POST(req: Request) {
   const res = NextResponse.json({ message: "Logged out successfully" });
   res.cookies.set("sb-access-token", "", {
     httpOnly: true,
-    secure: true,
+    secure: isProduction,
     domain: cookieDomain,
     path: "/",
     maxAge: 0,
@@ -28,7 +28,7 @@ export async function POST(req: Request) {
   });
   res.cookies.set("sb-refresh-token", "", {
     httpOnly: true,
-    secure: true,
+    secure: isProduction,
     domain: cookieDomain,
     path: "/",
     maxAge: 0,

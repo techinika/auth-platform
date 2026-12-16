@@ -109,7 +109,6 @@ const RegisterPage = () => {
         return;
       }
 
-      alert("Account created successfully!");
       const safeRedirect = getSafeRedirect(redirect);
       const target = safeRedirect
         ? `/?redirect=${encodeURIComponent(safeRedirect)}`

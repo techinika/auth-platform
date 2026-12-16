@@ -88,12 +88,24 @@ const StatusPage = () => {
   const [editLinkedinHandle, setEditLinkedinHandle] = useState("");
   const [redirectParam, setRedirectParam] = useState<string | null>(null);
 
+  const populateEditFields = (a: AuthorProfile | null) => {
+    setEditName(a?.name ?? "");
+    setEditUsername(a?.username ?? "");
+    setEditTitle(a?.title ?? "");
+    setEditBio(a?.bio ?? "");
+    setEditLocation(a?.location ?? "");
+    setEditExternalLink(a?.external_link ?? "");
+    setEditXHandle(a?.x_handle ?? "");
+    setEditGithubHandle(a?.github_handle ?? "");
+    setEditLinkedinHandle(a?.linkedin_handle ?? "");
+  };
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const rawRedirect = params.get("redirect");
-    setRedirectParam(rawRedirect);
 
     async function loadUser() {
+      setRedirectParam(rawRedirect);
       setLoading(true);
       const res = await fetch("/api/user/me", { credentials: "include" });
       if (!res.ok) {
@@ -120,18 +132,6 @@ const StatusPage = () => {
 
     loadUser();
   }, []);
-
-  const populateEditFields = (a: AuthorProfile | null) => {
-    setEditName(a?.name ?? "");
-    setEditUsername(a?.username ?? "");
-    setEditTitle(a?.title ?? "");
-    setEditBio(a?.bio ?? "");
-    setEditLocation(a?.location ?? "");
-    setEditExternalLink(a?.external_link ?? "");
-    setEditXHandle(a?.x_handle ?? "");
-    setEditGithubHandle(a?.github_handle ?? "");
-    setEditLinkedinHandle(a?.linkedin_handle ?? "");
-  };
 
   const startEditing = () => {
     populateEditFields(author);
@@ -555,7 +555,11 @@ const StatusPage = () => {
           {/* Navigation */}
           <div className="pt-8 border-t border-gray-200 grid grid-cols-1 sm:grid-cols-2 gap-6">
             <Link
-              href={`${userRole === "author" ? process.env.NEXT_PUBLIC_AUTHOR_DASHBOARD_URL : process.env.NEXT_PUBLIC_ORG_DASHBOARD_URL}`}
+              href={
+                (userRole === "author"
+                  ? process.env.NEXT_PUBLIC_AUTHOR_DASHBOARD_URL
+                  : process.env.NEXT_PUBLIC_ORG_DASHBOARD_URL) || "/status"
+              }
               className="group flex flex-col items-center justify-center p-8 rounded-xl shadow-2xl bg-tech-primary text-white bg-primary transition duration-300 transform hover:scale-[1.02] active:scale-[0.98] focus:outline-none focus:ring-4 focus:ring-tech-primary/50"
             >
               <LayoutDashboard className="h-8 w-8 mb-2" />

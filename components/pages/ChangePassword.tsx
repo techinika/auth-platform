@@ -33,12 +33,14 @@ const ChangePasswordPage = () => {
     const token = params.get("access_token");
     const refresh_token = params.get("refresh_token");
 
-    if (token) {
-      setAccessToken(token);
-    }
-    if (refresh_token) {
-      setRefreshToken(refresh_token);
-    }
+    queueMicrotask(() => {
+      if (token) {
+        setAccessToken(token);
+      }
+      if (refresh_token) {
+        setRefreshToken(refresh_token);
+      }
+    });
   }, []);
 
   const togglePasswordVisibility = () => {

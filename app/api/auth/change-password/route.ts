@@ -1,6 +1,5 @@
-import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
-import { supabaseUrl, supabaseAnonKey } from "@/supabase/supabase";
+import { createAuthClient } from "@/supabase/supabase";
 
 export async function POST(req: Request) {
   const { access_token, refresh_token, newPassword } = await req.json();
@@ -12,7 +11,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const supabase = createClient(supabaseUrl!, supabaseAnonKey!);
+  const supabase = createAuthClient();
 
   const { error: sessionError } = await supabase.auth.setSession({
     access_token,

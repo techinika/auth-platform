@@ -20,6 +20,13 @@ export async function sendEmailViaWorker(opts: {
   from?: string;
   replyTo?: string;
 }): Promise<void> {
+  if (!process.env.NEXT_PUBLIC_COMMS_WORKER_URL) {
+    console.warn(
+      `[AI Studio] NEXT_PUBLIC_COMMS_WORKER_URL not configured — skipping email send to ${opts.to} (${opts.subject})`,
+    );
+    return;
+  }
+
   const res = await fetch(`${COMMS_WORKER_URL}/api/send-email`, {
     method: "POST",
     headers: {

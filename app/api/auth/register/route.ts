@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/supabase/supabase";
 import { isAllowedSelfServiceRole } from "@/lib/roles";
 import { isRateLimited, rateLimitKey } from "@/lib/rate-limit";

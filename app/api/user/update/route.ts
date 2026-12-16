@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { isAllowedSelfServiceRole } from "@/lib/roles";
 
 const isProduction = process.env.NODE_ENV === "production";
-const cookieDomain = isProduction ? (process.env.NEXT_PUBLIC_COOKIE_DOMAIN || ".techinika.com") : undefined;
+const cookieDomain = isProduction ? process.env.NEXT_PUBLIC_COOKIE_DOMAIN || undefined : undefined;
 
 const refreshSession = async (refreshToken: string) => {
   const { data, error } = await supabase.auth.refreshSession({ refresh_token: refreshToken });
@@ -16,11 +16,11 @@ export async function PATCH(req: Request) {
     const body = await req.json();
     const { name, username, title, bio, location, external_link, x_handle, github_handle, linkedin_handle, role } = body;
 
-    let accessToken =
+    const accessToken =
       req.headers.get("Authorization")?.replace("Bearer ", "") ||
       req.headers.get("cookie")?.match(/sb-access-token=([^;]+)/)?.[1];
 
-    let refreshToken = req.headers.get("cookie")?.match(/sb-refresh-token=([^;]+)/)?.[1];
+    const refreshToken = req.headers.get("cookie")?.match(/sb-refresh-token=([^;]+)/)?.[1];
 
     if (!accessToken && !refreshToken) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
@@ -30,7 +30,8 @@ export async function PATCH(req: Request) {
     let newRefreshToken = refreshToken;
     let didRefresh = false;
 
-    let { data: userData, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: initialUserData, error: authError } = await supabase.auth.getUser(accessToken);
+    let userData = initialUserData;
 
     if ((authError || !userData?.user) && refreshToken) {
       const newSession = await refreshSession(refreshToken);
@@ -93,7 +94,7 @@ export async function PATCH(req: Request) {
     if (didRefresh && newAccessToken && newRefreshToken) {
       response.cookies.set("sb-access-token", newAccessToken, {
         httpOnly: true,
-        secure: true,
+        secure: isProduction,
         domain: cookieDomain,
         path: "/",
         maxAge: 60 * 60 * 24 * 7,
@@ -101,7 +102,7 @@ export async function PATCH(req: Request) {
       });
       response.cookies.set("sb-refresh-token", newRefreshToken, {
         httpOnly: true,
-        secure: true,
+        secure: isProduction,
         domain: cookieDomain,
         path: "/",
         maxAge: 60 * 60 * 24 * 7,
