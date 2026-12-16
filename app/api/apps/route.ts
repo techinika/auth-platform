@@ -7,6 +7,7 @@ import {
   createAppRecord,
   listAllApps,
   toPublicApp,
+  toPublicLauncherApp,
   type AppScopeId,
 } from "@/lib/apps-store";
 
@@ -71,25 +72,23 @@ export async function GET(req: Request) {
 
     const apps = await listAllApps();
     const isAdmin = Boolean(ctx.author?.is_admin);
-    const visibleApps = apps
-      .filter(
-        (app) =>
-          app.is_active ||
-          isAdmin ||
-          app.owner_id === ctx.user.id ||
-          (ctx.author?.id && app.owner_id === ctx.author.id),
-      )
-      .map((app) => ({
-        ...toPublicApp(app),
-        can_manage:
-          isAdmin ||
-          app.owner_id === ctx.user.id ||
-          Boolean(ctx.author?.id && app.owner_id === ctx.author.id),
-      }));
+
+    const visibleApps = isAdmin
+      ? apps.map((app) => ({
+          ...toPublicApp(app),
+          can_manage: true,
+        }))
+      : apps
+          .filter((app) => app.is_active)
+          .map((app) => ({
+            ...toPublicLauncherApp(app),
+            can_manage: false,
+          }));
 
     return NextResponse.json({
       apps: visibleApps,
       scopes: APP_SCOPES,
+      isAdmin,
     });
   } catch (err) {
     console.error("GET /api/apps error:", err);
@@ -106,6 +105,12 @@ export async function POST(req: Request) {
     const ctx = await getAuthenticatedContext(req);
     if (!ctx) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+    }
+    if (!ctx.author?.is_admin) {
+      return NextResponse.json(
+        { error: "Administrator access required" },
+        { status: 403 },
+      );
     }
 
     const body = await req.json();

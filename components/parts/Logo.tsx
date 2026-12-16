@@ -6,6 +6,7 @@ import { LogOut, LogIn } from "lucide-react";
 export type ConsoleTab = "overview" | "profile" | "apps" | "security";
 
 export const Logo = ({
+  isAdmin,
   activeTab,
   onTabChange,
   isAuthenticated,
@@ -23,7 +24,7 @@ export const Logo = ({
   const navItems: Array<{ id: ConsoleTab; label: string }> = [
     { id: "overview", label: "Overview" },
     { id: "profile", label: "Profile" },
-    { id: "apps", label: "Apps" },
+    ...(isAdmin ? [{ id: "apps" as ConsoleTab, label: "Apps & Keys" }] : []),
     { id: "security", label: "Security" },
   ];
 

@@ -94,13 +94,14 @@ interface ConnectedApp {
   name: string;
   description: string | null;
   app_url: string;
-  client_id: string;
-  client_secret_prefix: string;
-  allowed_origins: string[];
-  redirect_uris: string[];
+  client_id?: string;
+  client_secret_prefix?: string;
+  allowed_origins?: string[];
+  redirect_uris?: string[];
   allowed_scopes: string[];
   is_active: boolean;
   is_system: boolean;
+  requires_token?: boolean;
   can_manage: boolean;
 }
 
@@ -123,6 +124,15 @@ function getHostname(rawUrl: string): string {
     return new URL(rawUrl).hostname;
   } catch {
     return rawUrl;
+  }
+}
+
+function isTechinikaDomainOrigin(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return host === "techinika.com" || host.endsWith(".techinika.com");
+  } catch {
+    return false;
   }
 }
 
@@ -154,6 +164,7 @@ const StatusPage = () => {
 
   // Apps state
   const [apps, setApps] = useState<ConnectedApp[]>([]);
+  const [appsIsAdmin, setAppsIsAdmin] = useState(false);
   const [scopesCatalog, setScopesCatalog] = useState<ScopeOption[]>([]);
   const [appsLoading, setAppsLoading] = useState(false);
   const [appSearch, setAppSearch] = useState("");
@@ -162,7 +173,9 @@ const StatusPage = () => {
   const [appName, setAppName] = useState("");
   const [appDescription, setAppDescription] = useState("");
   const [appUrl, setAppUrl] = useState("");
-  const [appOrigins, setAppOrigins] = useState("");
+  const [originList, setOriginList] = useState<string[]>([]);
+  const [originInput, setOriginInput] = useState("");
+  const [originError, setOriginError] = useState<string | null>(null);
   const [appRedirectUris, setAppRedirectUris] = useState("");
   const [appScopes, setAppScopes] = useState<string[]>(["profile:basic", "profile:email"]);
   const [appSaving, setAppSaving] = useState(false);
@@ -207,6 +220,7 @@ const StatusPage = () => {
         const data = await res.json();
         setApps(data.apps || []);
         setScopesCatalog(data.scopes || []);
+        setAppsIsAdmin(Boolean(data.isAdmin));
       }
     } catch {
       // ignore
@@ -339,7 +353,9 @@ const StatusPage = () => {
     setAppName("");
     setAppDescription("");
     setAppUrl("");
-    setAppOrigins("");
+    setOriginList([]);
+    setOriginInput("");
+    setOriginError(null);
     setAppRedirectUris("");
     setAppScopes(["profile:basic", "profile:email"]);
     setAppMsg(null);
@@ -351,11 +367,36 @@ const StatusPage = () => {
     setAppName(app.name);
     setAppDescription(app.description || "");
     setAppUrl(app.app_url);
-    setAppOrigins(app.allowed_origins.join("\n"));
-    setAppRedirectUris(app.redirect_uris.join("\n"));
+    setOriginList(app.allowed_origins || []);
+    setOriginInput("");
+    setOriginError(null);
+    setAppRedirectUris((app.redirect_uris || []).join("\n"));
     setAppScopes(app.allowed_scopes);
     setAppMsg(null);
     setAppFormOpen(true);
+  };
+
+  const handleAddOrigin = () => {
+    const trimmed = originInput.trim();
+    if (!trimmed) return;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        setOriginError("Origin URL must start with http:// or https://.");
+        return;
+      }
+      if (!originList.includes(parsed.origin)) {
+        setOriginList((prev) => [...prev, parsed.origin]);
+      }
+      setOriginInput("");
+      setOriginError(null);
+    } catch {
+      setOriginError("Enter a valid origin URL, e.g. https://portal.example.com");
+    }
+  };
+
+  const handleRemoveOrigin = (originToRemove: string) => {
+    setOriginList((prev) => prev.filter((o) => o !== originToRemove));
   };
 
   const toggleScope = (scopeId: string) => {
@@ -370,6 +411,40 @@ const StatusPage = () => {
     e.preventDefault();
     setAppSaving(true);
     setAppMsg(null);
+    setOriginError(null);
+
+    const nextOrigins = [...originList];
+    const pendingOrigin = originInput.trim();
+    if (pendingOrigin) {
+      try {
+        const parsed = new URL(pendingOrigin);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          if (!nextOrigins.includes(parsed.origin)) {
+            nextOrigins.push(parsed.origin);
+          }
+          setOriginInput("");
+        } else {
+          setOriginError("Origin URL must start with http:// or https://.");
+          setAppSaving(false);
+          return;
+        }
+      } catch {
+        setOriginError("Enter a valid origin URL or clear the pending input.");
+        setAppSaving(false);
+        return;
+      }
+    }
+
+    if (nextOrigins.length === 0 && appUrl.trim()) {
+      try {
+        const parsedApp = new URL(appUrl.trim());
+        if (parsedApp.protocol === "http:" || parsedApp.protocol === "https:") {
+          nextOrigins.push(parsedApp.origin);
+        }
+      } catch {
+        // handled by API validation
+      }
+    }
 
     try {
       const endpoint = editingAppId ? `/api/apps/${editingAppId}` : "/api/apps";
@@ -383,7 +458,7 @@ const StatusPage = () => {
           name: appName,
           description: appDescription,
           app_url: appUrl,
-          allowed_origins: appOrigins,
+          allowed_origins: nextOrigins,
           redirect_uris: appRedirectUris,
           allowed_scopes: appScopes.length > 0 ? appScopes : ["profile:basic"],
         }),
@@ -412,8 +487,8 @@ const StatusPage = () => {
       setAppMsg({
         type: "success",
         text: editingAppId
-          ? "Application configuration updated."
-          : "Application configured and credentials issued.",
+          ? "Application configuration and origins updated."
+          : "Application configured and client credentials issued.",
       });
       await loadApps();
     } catch {
@@ -437,10 +512,10 @@ const StatusPage = () => {
       }
       setRevealedSecret({
         appName: app.name,
-        clientId: app.client_id,
+        clientId: data.app?.client_id || app.client_id || "",
         clientSecret: data.clientSecret,
       });
-      setAppMsg({ type: "success", text: `New secret generated for ${app.name}.` });
+      setAppMsg({ type: "success", text: `New client token generated for ${app.name}.` });
       await loadApps();
     } catch {
       setAppMsg({ type: "error", text: "Failed to rotate secret." });
@@ -542,19 +617,33 @@ const StatusPage = () => {
     }
   };
 
+  const isAdmin = Boolean(author?.is_admin) || appsIsAdmin;
+  const effectiveTab: ConsoleTab = !isAdmin && activeTab === "apps" ? "overview" : activeTab;
+
   const filteredApps = useMemo(() => {
     const q = appSearch.trim().toLowerCase();
     if (!q) return apps;
     return apps.filter(
       (a) =>
         a.name.toLowerCase().includes(q) ||
-        a.client_id.toLowerCase().includes(q) ||
-        a.app_url.toLowerCase().includes(q),
+        (a.client_id || "").toLowerCase().includes(q) ||
+        a.app_url.toLowerCase().includes(q) ||
+        (a.allowed_origins || []).some((o) => o.toLowerCase().includes(q)),
     );
   }, [apps, appSearch]);
 
   const activeEcosystemApps = useMemo(
     () => apps.filter((a) => a.is_active),
+    [apps],
+  );
+
+  const tokenOptionalCount = useMemo(
+    () => apps.filter((a) => a.requires_token === false).length,
+    [apps],
+  );
+
+  const tokenRequiredCount = useMemo(
+    () => apps.filter((a) => a.requires_token !== false).length,
     [apps],
   );
 
@@ -590,14 +679,17 @@ const StatusPage = () => {
   }> = [
     { id: "overview", label: "Overview", shortLabel: "Home", icon: LayoutGrid },
     { id: "profile", label: "Profile & Data", shortLabel: "Profile", icon: User },
-    { id: "apps", label: "Connected Apps", shortLabel: "Apps", icon: Blocks },
+    ...(isAdmin
+      ? [{ id: "apps" as ConsoleTab, label: "Apps & Keys", shortLabel: "Apps", icon: Blocks }]
+      : []),
     { id: "security", label: "Security", shortLabel: "Security", icon: ShieldCheck },
   ];
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
       <Logo
-        activeTab={activeTab}
+        isAdmin={isAdmin}
+        activeTab={effectiveTab}
         onTabChange={setActiveTab}
         isAuthenticated
         onLogout={handleLogout}
@@ -610,7 +702,7 @@ const StatusPage = () => {
           <nav className="space-y-1">
             {navTabs.map((tab) => {
               const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
+              const isActive = effectiveTab === tab.id;
               return (
                 <button
                   key={tab.id}
@@ -642,7 +734,7 @@ const StatusPage = () => {
         {/* Main Workspace */}
         <main className="flex-1 min-w-0 px-4 sm:px-6 py-6 pb-24 md:pb-12">
           {/* OVERVIEW TAB */}
-          {activeTab === "overview" && (
+          {effectiveTab === "overview" && (
             <div className="space-y-6">
               {/* Identity Header Card */}
               <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
@@ -672,7 +764,7 @@ const StatusPage = () => {
                         <span className="truncate">{displayEmail}</span>
                         <span aria-hidden="true">·</span>
                         <span className="capitalize">{author?.role || "reader"}</span>
-                        {author?.is_admin && (
+                        {isAdmin && (
                           <>
                             <span aria-hidden="true">·</span>
                             <span className="text-blue-700 font-medium">Admin</span>
@@ -690,17 +782,19 @@ const StatusPage = () => {
                     >
                       Manage Data
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("apps");
-                        openNewAppForm();
-                      }}
-                      className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-sm font-semibold text-white transition-colors whitespace-nowrap"
-                    >
-                      <Plus className="h-4 w-4" />
-                      <span>Configure App</span>
-                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab("apps");
+                          openNewAppForm();
+                        }}
+                        className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-sm font-semibold text-white transition-colors whitespace-nowrap"
+                      >
+                        <Plus className="h-4 w-4" />
+                        <span>Configure App</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -714,6 +808,32 @@ const StatusPage = () => {
                 )}
               </section>
 
+              {/* Admin Connected Apps & API Keys Summary */}
+              {isAdmin && (
+                <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <KeyRound className="h-4 w-4 text-blue-600 shrink-0" />
+                      <h2 className="text-base font-bold text-slate-900">
+                        Connected Apps &amp; API Keys
+                      </h2>
+                    </div>
+                    <p className="text-xs sm:text-sm text-slate-600 mt-1">
+                      {apps.length} configured · {tokenOptionalCount} on techinika.com
+                      (token optional) · {tokenRequiredCount} external (token required)
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("apps")}
+                    className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-800 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Blocks className="h-4 w-4 text-blue-600" />
+                    <span>Manage Origins &amp; Tokens</span>
+                  </button>
+                </section>
+              )}
+
               {/* Apps Using Techinika Auth */}
               <section className="space-y-4">
                 <div className="flex items-center justify-between gap-4">
@@ -725,13 +845,15 @@ const StatusPage = () => {
                       Services authenticated with your Techinika account.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("apps")}
-                    className="min-h-[40px] text-sm font-semibold text-blue-600 hover:text-blue-700 whitespace-nowrap"
-                  >
-                    Configure apps
-                  </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("apps")}
+                      className="min-h-[40px] text-sm font-semibold text-blue-600 hover:text-blue-700 whitespace-nowrap"
+                    >
+                      Apps &amp; API keys
+                    </button>
+                  )}
                 </div>
 
                 {appsLoading ? (
@@ -739,7 +861,7 @@ const StatusPage = () => {
                     {[1, 2, 3].map((i) => (
                       <div
                         key={i}
-                        className="h-40 rounded-2xl border border-slate-200 bg-white animate-pulse"
+                        className="h-40 rounded-2xl border border-slate-200 bg-slate-100"
                       />
                     ))}
                   </div>
@@ -748,17 +870,19 @@ const StatusPage = () => {
                     <p className="text-sm text-slate-600 mb-4">
                       No active apps are configured yet.
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("apps");
-                        openNewAppForm();
-                      }}
-                      className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 transition-colors"
-                    >
-                      <Plus className="h-4 w-4" />
-                      <span>Configure First App</span>
-                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab("apps");
+                          openNewAppForm();
+                        }}
+                        className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 transition-colors"
+                      >
+                        <Plus className="h-4 w-4" />
+                        <span>Configure First App</span>
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -812,7 +936,7 @@ const StatusPage = () => {
           )}
 
           {/* PROFILE & DATA TAB */}
-          {activeTab === "profile" && (
+          {effectiveTab === "profile" && (
             <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-8">
               <div className="mb-6 pb-4 border-b border-slate-200">
                 <h1 className="text-xl font-bold text-slate-900">
@@ -1050,16 +1174,16 @@ const StatusPage = () => {
             </div>
           )}
 
-          {/* CONNECTED APPS & CONFIGURATION TAB */}
-          {activeTab === "apps" && (
+          {/* CONNECTED APPS & API KEYS MANAGEMENT TAB (ADMIN ONLY) */}
+          {isAdmin && effectiveTab === "apps" && (
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h1 className="text-xl font-bold text-slate-900">
-                    Connected Applications
+                    Connected Apps &amp; API Keys
                   </h1>
                   <p className="text-sm text-slate-600 mt-0.5">
-                    Configure apps, allow origins, set permitted data scopes, and issue client credentials.
+                    Configure authorized origin URLs, manage client tokens, and control permitted data scopes.
                   </p>
                 </div>
                 {!appFormOpen && (
@@ -1073,6 +1197,21 @@ const StatusPage = () => {
                   </button>
                 )}
               </div>
+
+              {/* Domain & Token Policy Notice */}
+              <section className="bg-blue-50/70 border border-blue-200 rounded-2xl p-4 sm:p-5 text-sm text-slate-800 space-y-1.5">
+                <div className="font-semibold text-slate-900">
+                  Domain &amp; Client Token Policy
+                </div>
+                <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                  Apps hosted on <code className="font-mono text-slate-900">techinika.com</code> or
+                  any <code className="font-mono text-slate-900">*.techinika.com</code> subdomain do
+                  not require client tokens or API keys—browser SSO cookies and trusted redirects work
+                  automatically, though issuing a Client ID and Token adds scoped data filtering and
+                  server verification. External domains must configure authorized origin URLs and
+                  authenticate with a Client Token.
+                </p>
+              </section>
 
               {appMsg && (
                 <div
@@ -1092,16 +1231,16 @@ const StatusPage = () => {
                 </div>
               )}
 
-              {/* One-Time Client Secret Reveal */}
+              {/* One-Time Client Token Reveal */}
               {revealedSecret && (
                 <div className="bg-slate-900 text-white rounded-2xl p-5 sm:p-6 space-y-4">
                   <div className="flex items-start justify-between gap-4">
                     <div>
                       <h2 className="text-base font-bold">
-                        Credentials for {revealedSecret.appName}
+                        Client Credentials for {revealedSecret.appName}
                       </h2>
                       <p className="text-xs text-slate-300 mt-1">
-                        Copy your Client Secret now. For security, it will not be shown again.
+                        Copy your Client Token now. For security, the full token is only shown once.
                       </p>
                     </div>
                     <button
@@ -1139,7 +1278,7 @@ const StatusPage = () => {
 
                     <div className="bg-slate-800 rounded-xl p-3 flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="text-[11px] text-slate-400">Client Secret</div>
+                        <div className="text-[11px] text-slate-400">Client Token</div>
                         <div className="font-mono text-xs truncate mt-0.5">
                           {revealedSecret.clientSecret}
                         </div>
@@ -1150,7 +1289,7 @@ const StatusPage = () => {
                           handleCopy("new-sec", revealedSecret.clientSecret)
                         }
                         className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-slate-700 hover:bg-slate-600 shrink-0"
-                        title="Copy Client Secret"
+                        title="Copy Client Token"
                       >
                         {copiedKey === "new-sec" ? (
                           <Check className="h-4 w-4 text-emerald-400" />
@@ -1171,10 +1310,10 @@ const StatusPage = () => {
                 >
                   <div className="pb-3 border-b border-slate-200">
                     <h2 className="text-lg font-bold text-slate-900">
-                      {editingAppId ? "Update Application" : "Configure New App"}
+                      {editingAppId ? "Update Connected Application" : "Configure New App"}
                     </h2>
                     <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                      Define allowed origins, callback redirects, and the user fields this app can read.
+                      Register authorized origin URLs, redirect targets, and permitted user data fields.
                     </p>
                   </div>
 
@@ -1221,32 +1360,101 @@ const StatusPage = () => {
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {/* Interactive Authorized Origin URLs Manager */}
+                  <div className="space-y-3">
                     <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                        Allowed CORS Origins (one per line)
+                      <label className="block text-sm font-medium text-slate-700">
+                        Authorized Origin URLs
                       </label>
-                      <textarea
-                        rows={3}
-                        value={appOrigins}
-                        onChange={(e) => setAppOrigins(e.target.value)}
-                        placeholder={"https://techinika.com\nhttps://app.techinika.com"}
-                        className="w-full p-3 border border-slate-300 rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                      />
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Add each browser origin allowed to query session state. Origins on{" "}
+                        <code className="font-mono">techinika.com</code> do not require client tokens.
+                      </p>
                     </div>
 
-                    <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                        Allowed Redirect URIs (one per line)
-                      </label>
-                      <textarea
-                        rows={3}
-                        value={appRedirectUris}
-                        onChange={(e) => setAppRedirectUris(e.target.value)}
-                        placeholder={"https://techinika.com/companies/manage\nhttps://techinika.com/auth/callback"}
-                        className="w-full p-3 border border-slate-300 rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="url"
+                        value={originInput}
+                        onChange={(e) => {
+                          setOriginInput(e.target.value);
+                          if (originError) setOriginError(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleAddOrigin();
+                          }
+                        }}
+                        placeholder="https://portal.example.com"
+                        className="flex-1 min-h-[44px] px-3.5 py-2 border border-slate-300 rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                       />
+                      <button
+                        type="button"
+                        onClick={handleAddOrigin}
+                        className="min-h-[44px] px-4 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-sm font-semibold text-slate-800 whitespace-nowrap"
+                      >
+                        Add Origin
+                      </button>
                     </div>
+
+                    {originError && (
+                      <p className="text-xs font-medium text-red-600">{originError}</p>
+                    )}
+
+                    {originList.length > 0 && (
+                      <ul className="divide-y divide-slate-200 border border-slate-200 rounded-xl bg-slate-50/50">
+                        {originList.map((origin) => {
+                          const isTechinika = isTechinikaDomainOrigin(origin);
+                          return (
+                            <li
+                              key={origin}
+                              className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                            >
+                              <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <code className="font-mono text-slate-900 break-all">
+                                  {origin}
+                                </code>
+                                <span className="text-slate-400" aria-hidden="true">
+                                  ·
+                                </span>
+                                <span
+                                  className={
+                                    isTechinika
+                                      ? "font-medium text-emerald-700"
+                                      : "font-medium text-amber-700"
+                                  }
+                                >
+                                  {isTechinika
+                                    ? "techinika.com (Token optional)"
+                                    : "External origin (Token required)"}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveOrigin(origin)}
+                                className="min-h-[36px] px-2.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded-lg shrink-0"
+                              >
+                                Remove
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                      Allowed Redirect URIs (one per line)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={appRedirectUris}
+                      onChange={(e) => setAppRedirectUris(e.target.value)}
+                      placeholder={"https://techinika.com/companies/manage\nhttps://portal.example.com/auth/callback"}
+                      className="w-full p-3 border border-slate-300 rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    />
                   </div>
 
                   <div>
@@ -1298,7 +1506,7 @@ const StatusPage = () => {
                         ? "Saving..."
                         : editingAppId
                           ? "Save App Settings"
-                          : "Create App & Generate Credentials"}
+                          : "Create App & Issue Credentials"}
                     </button>
                     <button
                       type="button"
@@ -1321,20 +1529,121 @@ const StatusPage = () => {
                   type="text"
                   value={appSearch}
                   onChange={(e) => setAppSearch(e.target.value)}
-                  placeholder="Filter apps by name, client ID, or URL..."
+                  placeholder="Filter apps by name, client ID, or authorized origin..."
                   className="w-full min-h-[44px] pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                 />
               </div>
 
-              {/* Apps List */}
+              {/* Client Tokens & API Keys Registry */}
+              {filteredApps.length > 0 && (
+                <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+                  <div className="px-5 py-4 border-b border-slate-200">
+                    <h2 className="text-base font-bold text-slate-900">
+                      Client Tokens &amp; API Keys
+                    </h2>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Copy client IDs or generate a new client token for any connected application.
+                    </p>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                        <tr>
+                          <th className="px-4 py-3 font-semibold">Application</th>
+                          <th className="px-4 py-3 font-semibold">Token Policy</th>
+                          <th className="px-4 py-3 font-semibold">Client ID</th>
+                          <th className="px-4 py-3 font-semibold">Client Token</th>
+                          <th className="px-4 py-3 font-semibold text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {filteredApps.map((app) => {
+                          const cid = app.client_id || "—";
+                          const tokenRequired = app.requires_token !== false;
+                          return (
+                            <tr key={`key-${app.id}`} className="hover:bg-slate-50/70">
+                              <td className="px-4 py-3 whitespace-nowrap">
+                                <div className="font-semibold text-slate-900">
+                                  {app.name}
+                                </div>
+                                <div className="font-mono text-[11px] text-slate-500">
+                                  {getHostname(app.app_url)}
+                                </div>
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap">
+                                <span
+                                  className={
+                                    tokenRequired
+                                      ? "font-medium text-amber-700"
+                                      : "font-medium text-emerald-700"
+                                  }
+                                >
+                                  {tokenRequired
+                                    ? "Required (External)"
+                                    : "Optional (techinika.com)"}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap">
+                                <div className="flex items-center gap-1.5">
+                                  <code className="font-mono text-slate-800">{cid}</code>
+                                  {app.client_id && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleCopy(`tbl-${app.id}`, app.client_id || "")
+                                      }
+                                      className="p-1.5 text-slate-500 hover:text-slate-900"
+                                      title="Copy Client ID"
+                                    >
+                                      {copiedKey === `tbl-${app.id}` ? (
+                                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                                      ) : (
+                                        <Copy className="h-3.5 w-3.5" />
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap font-mono text-slate-600">
+                                {app.client_secret_prefix || "tka_sec_..."}
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRotateSecret(app)}
+                                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700"
+                                >
+                                  <RotateCw className="h-3 w-3" />
+                                  <span>Rotate Key</span>
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+
+              {/* Apps Detail Cards */}
               <div className="space-y-4">
                 {filteredApps.map((app) => {
                   const isIntegrationOpen = expandedIntegrationId === app.id;
+                  const origins = app.allowed_origins || [];
+                  const redirectUris = app.redirect_uris || [];
                   const primaryRedirect =
-                    app.redirect_uris[0] || app.app_url || "https://techinika.com";
-                  const loginUrlExample = `${authBaseUrl}/?client_id=${encodeURIComponent(
-                    app.client_id,
-                  )}&redirect=${encodeURIComponent(primaryRedirect)}`;
+                    redirectUris[0] || app.app_url || "https://techinika.com";
+                  const clientId = app.client_id || "";
+                  const tokenRequired = app.requires_token !== false;
+                  const loginUrlExample = clientId
+                    ? `${authBaseUrl}/?client_id=${encodeURIComponent(
+                        clientId,
+                      )}&redirect=${encodeURIComponent(primaryRedirect)}`
+                    : `${authBaseUrl}/?redirect=${encodeURIComponent(primaryRedirect)}`;
+                  const domainOnlyLoginExample = `${authBaseUrl}/?redirect=${encodeURIComponent(
+                    primaryRedirect,
+                  )}`;
                   const codeFlowExample = `${loginUrlExample}&response_type=code`;
 
                   return (
@@ -1358,16 +1667,18 @@ const StatusPage = () => {
                             >
                               {app.is_active ? "Active" : "Paused"}
                             </span>
-                            {app.is_system && (
-                              <>
-                                <span className="text-xs text-slate-400" aria-hidden="true">
-                                  ·
-                                </span>
-                                <span className="text-xs text-slate-500">
-                                  Ecosystem app
-                                </span>
-                              </>
-                            )}
+                            <span className="text-xs text-slate-400" aria-hidden="true">
+                              ·
+                            </span>
+                            <span
+                              className={`text-xs font-medium ${
+                                tokenRequired ? "text-amber-700" : "text-emerald-700"
+                              }`}
+                            >
+                              {tokenRequired
+                                ? "Token required"
+                                : "techinika.com (Token optional)"}
+                            </span>
                           </div>
                           {app.description && (
                             <p className="text-sm text-slate-600 mt-1">
@@ -1390,80 +1701,85 @@ const StatusPage = () => {
                             <span>{isIntegrationOpen ? "Hide Guide" : "Integrate"}</span>
                           </button>
 
-                          {app.can_manage && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => openEditAppForm(app)}
-                                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                                <span>Edit</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleRotateSecret(app)}
-                                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
-                              >
-                                <RotateCw className="h-3.5 w-3.5" />
-                                <span>Rotate Secret</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleToggleAppActive(app)}
-                                className="min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
-                              >
-                                {app.is_active ? "Pause" : "Enable"}
-                              </button>
-                              {confirmDeleteId === app.id ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteApp(app.id)}
-                                  className="min-h-[40px] px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-semibold text-white"
-                                >
-                                  Confirm Delete
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(app.id)}
-                                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50"
-                                  title="Delete app"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                            </>
+                          <button
+                            type="button"
+                            onClick={() => openEditAppForm(app)}
+                            className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            <span>Edit Origins &amp; App</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRotateSecret(app)}
+                            className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                          >
+                            <RotateCw className="h-3.5 w-3.5" />
+                            <span>Rotate Key</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleAppActive(app)}
+                            className="min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                          >
+                            {app.is_active ? "Pause" : "Enable"}
+                          </button>
+                          {confirmDeleteId === app.id ? (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteApp(app.id)}
+                              className="min-h-[40px] px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-semibold text-white"
+                            >
+                              Confirm Delete
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(app.id)}
+                              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50"
+                              title="Delete app"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
                           )}
                         </div>
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-slate-100 text-xs">
                         <div>
-                          <div className="text-slate-500 mb-1">Client ID</div>
+                          <div className="text-slate-500 mb-1">Client ID &amp; Token</div>
                           <div className="flex items-center gap-2">
                             <code className="font-mono text-slate-900 truncate">
-                              {app.client_id}
+                              {clientId || "—"}
                             </code>
-                            <button
-                              type="button"
-                              onClick={() => handleCopy(app.id, app.client_id)}
-                              className="text-slate-500 hover:text-slate-900 shrink-0 p-1"
-                              title="Copy Client ID"
-                            >
-                              {copiedKey === app.id ? (
-                                <Check className="h-3.5 w-3.5 text-emerald-600" />
-                              ) : (
-                                <Copy className="h-3.5 w-3.5" />
-                              )}
-                            </button>
+                            {clientId && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(app.id, clientId)}
+                                className="text-slate-500 hover:text-slate-900 shrink-0 p-1"
+                                title="Copy Client ID"
+                              >
+                                {copiedKey === app.id ? (
+                                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500 mt-1">
+                            Token: {app.client_secret_prefix || "tka_sec_..."}
                           </div>
                         </div>
 
                         <div>
-                          <div className="text-slate-500 mb-1">Allowed Origins</div>
-                          <div className="font-mono text-slate-800 break-all">
-                            {app.allowed_origins.join(", ") || "—"}
+                          <div className="text-slate-500 mb-1">Authorized Origins</div>
+                          <div className="font-mono text-slate-800 break-all space-y-0.5">
+                            {origins.length > 0 ? (
+                              origins.map((o) => <div key={o}>{o}</div>)
+                            ) : (
+                              <span>—</span>
+                            )}
                           </div>
                         </div>
 
@@ -1479,9 +1795,31 @@ const StatusPage = () => {
 
                       {isIntegrationOpen && (
                         <div className="pt-4 border-t border-slate-200 space-y-3 text-xs">
+                          {!tokenRequired && (
+                            <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 space-y-2">
+                              <div className="font-semibold text-emerald-900">
+                                Zero-Token Integration (techinika.com Domain SSO)
+                              </div>
+                              <p className="text-emerald-800">
+                                Because this app runs on <code className="font-mono">techinika.com</code>,
+                                you can redirect directly and fetch session data without passing a{" "}
+                                <code className="font-mono">client_id</code> or secret token:
+                              </p>
+                              <pre className="bg-slate-900 text-slate-100 rounded-lg p-3 font-mono overflow-x-auto leading-relaxed">
+{`// Redirect URL (no client_id needed)
+${domainOnlyLoginExample}
+
+// Browser session check
+const res = await fetch("${authBaseUrl}/api/apps/userinfo", {
+  credentials: "include",
+});`}
+                              </pre>
+                            </div>
+                          )}
+
                           <div>
                             <div className="font-semibold text-slate-800 mb-1">
-                              1. Redirect Users to Sign In
+                              1. Redirect Users to Sign In (with Scoped Client ID)
                             </div>
                             <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
                               <code className="font-mono text-slate-800 break-all">
@@ -1506,10 +1844,10 @@ const StatusPage = () => {
 
                           <div>
                             <div className="font-semibold text-slate-800 mb-1">
-                              2. Browser Session Check (Allowed CORS Origins)
+                              2. Browser Session Check (Authorized CORS Origins)
                             </div>
                             <pre className="bg-slate-900 text-slate-100 rounded-lg p-3 font-mono overflow-x-auto leading-relaxed">
-{`const res = await fetch("${authBaseUrl}/api/apps/userinfo?client_id=${app.client_id}", {
+{`const res = await fetch("${authBaseUrl}/api/apps/userinfo?client_id=${clientId}", {
   credentials: "include",
 });
 const { authenticated, user } = await res.json();`}
@@ -1518,7 +1856,7 @@ const { authenticated, user } = await res.json();`}
 
                           <div>
                             <div className="font-semibold text-slate-800 mb-1">
-                              3. Backend Code Exchange (Server-to-Server Auth)
+                              3. Backend Code Exchange (Client Token Auth)
                             </div>
                             <p className="text-slate-600 mb-1.5">
                               Redirect with{" "}
@@ -1532,7 +1870,7 @@ const { authenticated, user } = await res.json();`}
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({
-    client_id: "${app.client_id}",
+    client_id: "${clientId}",
     client_secret: process.env.TECHINIKA_CLIENT_SECRET,
     code,
   }),
@@ -1549,7 +1887,7 @@ const { authenticated, user } = await res.json();`}
           )}
 
           {/* SECURITY TAB */}
-          {activeTab === "security" && (
+          {effectiveTab === "security" && (
             <div className="space-y-6">
               <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
                 <h1 className="text-xl font-bold text-slate-900 mb-1">
@@ -1716,11 +2054,13 @@ const { authenticated, user } = await res.json();`}
       {/* Mobile Fixed Thumb-Zone Bottom Tab Bar */}
       <nav
         aria-label="Account sections"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-4"
+        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 backdrop-blur-md border-t border-slate-200 grid ${
+          isAdmin ? "grid-cols-4" : "grid-cols-3"
+        }`}
       >
         {navTabs.map((tab) => {
           const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
+          const isActive = effectiveTab === tab.id;
           return (
             <button
               key={tab.id}

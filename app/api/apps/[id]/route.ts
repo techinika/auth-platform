@@ -11,14 +11,9 @@ import {
 } from "@/lib/apps-store";
 
 function canManageApp(
-  app: { owner_id: string | null },
   ctx: NonNullable<Awaited<ReturnType<typeof getAuthenticatedContext>>>,
 ): boolean {
-  if (ctx.author?.is_admin) return true;
-  if (app.owner_id && (app.owner_id === ctx.user.id || app.owner_id === ctx.author?.id)) {
-    return true;
-  }
-  return false;
+  return Boolean(ctx.author?.is_admin);
 }
 
 export async function PATCH(
@@ -35,13 +30,17 @@ export async function PATCH(
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
 
+    if (!canManageApp(ctx)) {
+      return NextResponse.json(
+        { error: "Administrator access required" },
+        { status: 403 },
+      );
+    }
+
     const { id } = await params;
     const existing = await getAppById(id);
     if (!existing) {
       return NextResponse.json({ error: "App not found" }, { status: 404 });
-    }
-    if (!canManageApp(existing, ctx)) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const body = await req.json();
@@ -148,13 +147,17 @@ export async function DELETE(
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
 
+    if (!canManageApp(ctx)) {
+      return NextResponse.json(
+        { error: "Administrator access required" },
+        { status: 403 },
+      );
+    }
+
     const { id } = await params;
     const existing = await getAppById(id);
     if (!existing) {
       return NextResponse.json({ error: "App not found" }, { status: 404 });
-    }
-    if (!canManageApp(existing, ctx)) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     await deleteAppRecord(id);

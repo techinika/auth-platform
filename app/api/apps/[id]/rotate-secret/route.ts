@@ -17,20 +17,17 @@ export async function POST(
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
 
+    if (!ctx.author?.is_admin) {
+      return NextResponse.json(
+        { error: "Administrator access required" },
+        { status: 403 },
+      );
+    }
+
     const { id } = await params;
     const existing = await getAppById(id);
     if (!existing) {
       return NextResponse.json({ error: "App not found" }, { status: 404 });
-    }
-
-    const canManage =
-      Boolean(ctx.author?.is_admin) ||
-      Boolean(
-        existing.owner_id &&
-          (existing.owner_id === ctx.user.id || existing.owner_id === ctx.author?.id),
-      );
-    if (!canManage) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const rotated = await rotateAppSecretRecord(id);

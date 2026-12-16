@@ -421,7 +421,8 @@ function createMockSupabaseClient(): SupabaseClient {
             image_url: payload.image_url || DEFAULT_PLACEHOLDER_AVATAR,
             image_ref: null,
             role: payload.role || "reader",
-            is_admin: Boolean(payload.is_admin),
+            is_admin:
+              existingList.length === 0 ? true : Boolean(payload.is_admin),
             active: payload.active ?? true,
             lang,
             created_at: payload.created_at || new Date().toISOString(),

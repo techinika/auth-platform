@@ -65,8 +65,25 @@ export interface PublicAuthApp {
   owner_id: string | null;
   is_active: boolean;
   is_system: boolean;
+  requires_token: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export function isTechinikaDomainApp(app: {
+  app_url: string;
+  allowed_origins: string[];
+}): boolean {
+  const urls = [app.app_url, ...(app.allowed_origins || [])].filter(Boolean);
+  if (urls.length === 0) return false;
+  return urls.every((raw) => {
+    try {
+      const host = new URL(raw).hostname.toLowerCase();
+      return host === "techinika.com" || host.endsWith(".techinika.com");
+    } catch {
+      return false;
+    }
+  });
 }
 
 interface AuthCodeEntry {
@@ -178,6 +195,17 @@ function getCodesMap(): Map<string, AuthCodeEntry> {
   return globalAppsStore.__techinikaAuthCodes;
 }
 
+export interface PublicLauncherApp {
+  id: string;
+  name: string;
+  description: string | null;
+  app_url: string;
+  allowed_scopes: AppScopeId[];
+  is_active: boolean;
+  is_system: boolean;
+  requires_token: boolean;
+}
+
 export function toPublicApp(app: AuthAppRecord): PublicAuthApp {
   return {
     id: app.id,
@@ -192,8 +220,22 @@ export function toPublicApp(app: AuthAppRecord): PublicAuthApp {
     owner_id: app.owner_id,
     is_active: app.is_active,
     is_system: Boolean(app.is_system),
+    requires_token: !isTechinikaDomainApp(app),
     created_at: app.created_at,
     updated_at: app.updated_at,
+  };
+}
+
+export function toPublicLauncherApp(app: AuthAppRecord): PublicLauncherApp {
+  return {
+    id: app.id,
+    name: app.name,
+    description: app.description,
+    app_url: app.app_url,
+    allowed_scopes: app.allowed_scopes || ["profile:basic"],
+    is_active: app.is_active,
+    is_system: Boolean(app.is_system),
+    requires_token: !isTechinikaDomainApp(app),
   };
 }
 
