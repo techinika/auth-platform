@@ -1,24 +1,22 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import crypto from "node:crypto";
 
-export const supabaseUrl = process.env.PROJECT_URL;
-export const supabaseAnonKey = process.env.ANON_KEY;
-export const serviceKey = process.env.SERVICE_KEY;
+export const supabaseUrl = process.env.PROJECT_URL || process.env.SUPABASE_URL;
+export const supabaseAnonKey =
+  process.env.ANON_KEY || process.env.SUPABASE_PUBLISHABLE_KEY;
+export const serviceKey =
+  process.env.SERVICE_ROLE_KEY ||
+  process.env.SERVICE_KEY ||
+  process.env.SUPABASE_SECRET_KEY;
 
-const isConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
-interface MockUser {
+export interface MockAuthor {
   id: string;
-  email: string;
-  password: string;
-  created_at: string;
-  user_metadata: Record<string, unknown>;
-}
-
-interface MockAuthor {
-  id: string;
+  auth_user_id: string | null;
+  email: string | null;
   name: string;
-  username: string;
+  username: string | null;
   title: string | null;
   bio: string | null;
   external_link: string | null;
@@ -33,6 +31,14 @@ interface MockAuthor {
   active: boolean;
   lang: string;
   created_at: string | Date;
+}
+
+interface MockUser {
+  id: string;
+  email: string;
+  password: string;
+  created_at: string;
+  user_metadata: Record<string, unknown>;
 }
 
 interface MockSession {
@@ -64,10 +70,31 @@ function getMockStore(): MockStore {
   return globalForMock.__techinikaMockSupabase;
 }
 
+const DEFAULT_PLACEHOLDER_AVATAR =
+  "https://res.cloudinary.com/dr4j56nk5/image/upload/v1772794511/placeholder_1_s0h2fu.jpg";
+
+function matchAuthor(author: MockAuthor, filters: Array<{ col: string; val: string }>, orExpr: string | null): boolean {
+  for (const f of filters) {
+    const val = (author as unknown as Record<string, unknown>)[f.col];
+    if (String(val ?? "") !== f.val) return false;
+  }
+  if (orExpr) {
+    const clauses = orExpr.split(",").map((s) => s.trim());
+    const anyMatched = clauses.some((clause) => {
+      const match = clause.match(/^([^.]+)\.eq\.(.+)$/);
+      if (!match) return false;
+      const [, col, val] = match;
+      return String((author as unknown as Record<string, unknown>)[col] ?? "") === val;
+    });
+    if (!anyMatched) return false;
+  }
+  return true;
+}
+
 function createMockSupabaseClient(): SupabaseClient {
   if (typeof globalThis !== "undefined") {
     console.warn(
-      "[AI Studio] Supabase env vars (PROJECT_URL, ANON_KEY) not set — using in-memory auth & profile mock.",
+      "[AI Studio] Supabase PROJECT_URL / ANON_KEY not set — using in-memory auth & authors mock.",
     );
   }
 
@@ -319,15 +346,71 @@ function createMockSupabaseClient(): SupabaseClient {
 
     from(table: string) {
       const store = getMockStore();
+      if (table !== "authors") {
+        return {
+          select() {
+            return {
+              order() {
+                return Promise.resolve({ data: null, error: { code: "42P01", message: "Table not in mock" } });
+              },
+              eq() {
+                return {
+                  maybeSingle: async () => ({ data: null, error: { code: "42P01", message: "Table not in mock" } }),
+                  single: async () => ({ data: null, error: { code: "42P01", message: "Table not in mock" } }),
+                };
+              },
+            };
+          },
+          insert: async () => ({ data: null, error: { code: "42P01", message: "Table not in mock" } }),
+          update: () => ({ eq: async () => ({ data: null, error: { code: "42P01", message: "Table not in mock" } }) }),
+          delete: () => ({ eq: async () => ({ data: null, error: { code: "42P01", message: "Table not in mock" } }) }),
+        };
+      }
+
       return {
-        async insert(payload: Partial<MockAuthor> & { id: string }) {
-          if (table !== "authors") {
-            return { data: null, error: null };
+        async insert(payload: Partial<MockAuthor>) {
+          const id = payload.id || crypto.randomUUID();
+          const lang = payload.lang || "en";
+          const existingList = Array.from(store.authors.values());
+          if (
+            payload.username &&
+            existingList.some((a) => a.username === payload.username)
+          ) {
+            return {
+              data: null,
+              error: { code: "23505", message: "Username already taken" },
+            };
           }
+          if (
+            payload.email &&
+            existingList.some(
+              (a) => a.email?.toLowerCase() === payload.email?.toLowerCase(),
+            )
+          ) {
+            return {
+              data: null,
+              error: { code: "23505", message: "Email already registered" },
+            };
+          }
+          if (
+            payload.name &&
+            existingList.some((a) => a.name === payload.name && a.lang === lang)
+          ) {
+            return {
+              data: null,
+              error: {
+                code: "23505",
+                message: "An account with this name already exists for this language",
+              },
+            };
+          }
+
           const author: MockAuthor = {
-            id: payload.id,
+            id,
+            auth_user_id: payload.auth_user_id ?? id,
+            email: payload.email ?? null,
             name: payload.name || "",
-            username: payload.username || "",
+            username: payload.username ?? null,
             title: payload.title ?? null,
             bio: payload.bio ?? null,
             external_link: payload.external_link ?? null,
@@ -335,12 +418,12 @@ function createMockSupabaseClient(): SupabaseClient {
             linkedin_handle: payload.linkedin_handle ?? null,
             github_handle: payload.github_handle ?? null,
             location: payload.location ?? null,
-            image_url: payload.image_url ?? null,
+            image_url: payload.image_url || DEFAULT_PLACEHOLDER_AVATAR,
             image_ref: null,
-            role: payload.role || "undecided",
+            role: payload.role || "reader",
             is_admin: Boolean(payload.is_admin),
             active: payload.active ?? true,
-            lang: payload.lang || "english",
+            lang,
             created_at: payload.created_at || new Date().toISOString(),
           };
           store.authors.set(author.id, author);
@@ -348,38 +431,70 @@ function createMockSupabaseClient(): SupabaseClient {
         },
 
         select() {
-          return {
+          const filters: Array<{ col: string; val: string }> = [];
+          let orExpr: string | null = null;
+          const builder = {
             eq(column: string, value: string) {
-              return {
-                async single() {
-                  if (table !== "authors" || column !== "id") {
-                    return { data: null, error: { code: "PGRST116", message: "Not found" } };
-                  }
-                  const author = store.authors.get(value) || null;
-                  if (!author) {
-                    return { data: null, error: { code: "PGRST116", message: "Not found" } };
-                  }
-                  return { data: author, error: null };
-                },
-              };
+              filters.push({ col: column, val: value });
+              return builder;
+            },
+            or(expr: string) {
+              orExpr = expr;
+              return builder;
+            },
+            async single() {
+              const found = Array.from(store.authors.values()).find((a) =>
+                matchAuthor(a, filters, orExpr),
+              );
+              if (!found) {
+                return {
+                  data: null,
+                  error: { code: "PGRST116", message: "Not found" },
+                };
+              }
+              return { data: found, error: null };
+            },
+            async maybeSingle() {
+              const found =
+                Array.from(store.authors.values()).find((a) =>
+                  matchAuthor(a, filters, orExpr),
+                ) || null;
+              return { data: found, error: null };
             },
           };
+          return builder;
         },
 
         update(fields: Partial<MockAuthor>) {
-          return {
-            async eq(column: string, value: string) {
-              if (table !== "authors" || column !== "id") {
-                return { data: null, error: null };
-              }
-              const existing = store.authors.get(value);
-              if (!existing) {
-                return { data: null, error: { message: "Author not found" } };
-              }
-              store.authors.set(value, { ...existing, ...fields });
-              return { data: store.authors.get(value), error: null };
+          const filters: Array<{ col: string; val: string }> = [];
+          let orExpr: string | null = null;
+          const builder = {
+            eq(column: string, value: string) {
+              filters.push({ col: column, val: value });
+              return builder;
+            },
+            or(expr: string) {
+              orExpr = expr;
+              return builder;
+            },
+            then<TResult1 = unknown, TResult2 = never>(
+              onfulfilled?: ((value: { data: MockAuthor | null; error: { message: string } | null }) => TResult1 | PromiseLike<TResult1>) | null,
+              onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+            ) {
+              const found = Array.from(store.authors.values()).find((a) =>
+                matchAuthor(a, filters, orExpr),
+              );
+              const result = found
+                ? (() => {
+                    const updated = { ...found, ...fields };
+                    store.authors.set(found.id, updated);
+                    return { data: updated, error: null };
+                  })()
+                : { data: null, error: { message: "Author not found" } };
+              return Promise.resolve(result).then(onfulfilled, onrejected);
             },
           };
+          return builder;
         },
       };
     },
@@ -389,17 +504,17 @@ function createMockSupabaseClient(): SupabaseClient {
 }
 
 export function createAuthClient(): SupabaseClient {
-  if (isConfigured) {
+  if (isSupabaseConfigured) {
     return createClient(supabaseUrl!, supabaseAnonKey!);
   }
   return createMockSupabaseClient();
 }
 
-const supabase: SupabaseClient = isConfigured
+const supabase: SupabaseClient = isSupabaseConfigured
   ? createClient(supabaseUrl!, supabaseAnonKey!)
   : createMockSupabaseClient();
 
-export const supabaseAdmin: SupabaseClient = isConfigured
+export const supabaseAdmin: SupabaseClient = isSupabaseConfigured
   ? createClient(supabaseUrl!, serviceKey || supabaseAnonKey!)
   : supabase;
 

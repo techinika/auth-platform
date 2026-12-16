@@ -1,10 +1,32 @@
+const UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const LOWER = "abcdefghijklmnopqrstuvwxyz";
+const DIGITS = "0123456789";
+const SPECIAL = "!@#$%^&*";
+const ALL = UPPER + LOWER + DIGITS + SPECIAL;
+
+function secureRandomIndex(max: number): number {
+  const arr = new Uint32Array(1);
+  crypto.getRandomValues(arr);
+  return arr[0] % max;
+}
+
 export const generateStrongPassword = () => {
   const length = 16;
-  const charset =
-    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+";
-  let password = "";
-  for (let i = 0, n = charset.length; i < length; ++i) {
-    password += charset.charAt(Math.floor(Math.random() * n));
+  const chars: string[] = [
+    UPPER[secureRandomIndex(UPPER.length)],
+    LOWER[secureRandomIndex(LOWER.length)],
+    DIGITS[secureRandomIndex(DIGITS.length)],
+    SPECIAL[secureRandomIndex(SPECIAL.length)],
+  ];
+
+  for (let i = chars.length; i < length; i++) {
+    chars.push(ALL[secureRandomIndex(ALL.length)]);
   }
-  return password;
+
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = secureRandomIndex(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+
+  return chars.join("");
 };

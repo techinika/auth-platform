@@ -9,11 +9,13 @@ export const SectionTitle = ({
   title: string;
   description: string;
 }) => (
-  <div className="flex items-start space-x-3 mb-6 border-b border-gray-200 pb-4">
-    <Icon className="h-6 w-6 text-tech-primary mt-1" />
+  <div className="flex items-start gap-3 mb-5 border-b border-slate-200 pb-4">
+    <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+      <Icon className="h-4 w-4" />
+    </div>
     <div>
-      <h2 className="text-xl font-bold text-tech-dark">{title}</h2>
-      <p className="text-sm text-gray-500">{description}</p>
+      <h2 className="text-base font-semibold text-slate-900">{title}</h2>
+      <p className="text-xs sm:text-sm text-slate-600 mt-0.5">{description}</p>
     </div>
   </div>
 );

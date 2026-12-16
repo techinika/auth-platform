@@ -2,7 +2,6 @@
 
 import React, { useState, useMemo, useEffect } from "react";
 import {
-  Mail,
   Lock,
   RefreshCw,
   CheckCircle,
@@ -15,6 +14,8 @@ import { Logo } from "../parts/Logo";
 import PageTitle from "../parts/PageTitle";
 import Button from "../ui/button";
 import Link from "next/link";
+import { getSafeRedirect } from "@/lib/redirect";
+import { validatePasswordStrength } from "@/lib/validation";
 
 const ChangePasswordPage = () => {
   const [newPassword, setNewPassword] = useState("");
@@ -26,6 +27,16 @@ const ChangePasswordPage = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [accessToken, setAccessToken] = useState("");
   const [refreshToken, setRefreshToken] = useState("");
+  const [hasSession, setHasSession] = useState(false);
+
+  const redirect = useMemo(
+    () =>
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("redirect")
+        : null,
+    [],
+  );
+  const safeRedirect = useMemo(() => getSafeRedirect(redirect), [redirect]);
 
   useEffect(() => {
     const hash = window.location.hash;
@@ -34,13 +45,20 @@ const ChangePasswordPage = () => {
     const refresh_token = params.get("refresh_token");
 
     queueMicrotask(() => {
-      if (token) {
-        setAccessToken(token);
-      }
-      if (refresh_token) {
-        setRefreshToken(refresh_token);
-      }
+      if (token) setAccessToken(token);
+      if (refresh_token) setRefreshToken(refresh_token);
     });
+
+    if (!token) {
+      fetch("/api/auth/status", { credentials: "include" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data?.authenticated) {
+            setHasSession(true);
+          }
+        })
+        .catch(() => {});
+    }
   }, []);
 
   const togglePasswordVisibility = () => {
@@ -49,13 +67,7 @@ const ChangePasswordPage = () => {
 
   const passwordValidation = useMemo(() => {
     if (!newPassword) return "";
-    if (newPassword.length < 12)
-      return "Password must be at least 12 characters.";
-    if (!/[A-Z]/.test(newPassword)) return "Needs an uppercase letter.";
-    if (!/[a-z]/.test(newPassword)) return "Needs a lowercase letter.";
-    if (!/\d/.test(newPassword)) return "Needs a number.";
-    if (!/[!@#$%^&*]/.test(newPassword)) return "Needs a special character.";
-    return "Strong password.";
+    return validatePasswordStrength(newPassword) || "Strong password.";
   }, [newPassword]);
 
   const handleGeneratePassword = () => {
@@ -76,20 +88,20 @@ const ChangePasswordPage = () => {
     }
 
     if (passwordValidation !== "Strong password.") {
-      setError("Please choose a stronger password.");
+      setError(passwordValidation || "Please choose a stronger password.");
       return;
     }
 
     setLoading(true);
 
-
     try {
       const res = await fetch("/api/auth/change-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
-          access_token: accessToken,
-          refresh_token: refreshToken,
+          access_token: accessToken || undefined,
+          refresh_token: refreshToken || undefined,
           newPassword,
         }),
       });
@@ -104,7 +116,7 @@ const ChangePasswordPage = () => {
       setSuccess(true);
       setNewPassword("");
       setConfirmPassword("");
-    } catch (err) {
+    } catch {
       setError("Network error. Please try again.");
     } finally {
       setLoading(false);
@@ -112,50 +124,62 @@ const ChangePasswordPage = () => {
   };
 
   if (success) {
+    const continueHref = safeRedirect
+      ? hasSession
+        ? safeRedirect
+        : `/?redirect=${encodeURIComponent(safeRedirect)}`
+      : hasSession
+        ? "/status"
+        : "/";
+
     return (
-      <div>
-        <Logo />
-        <div className="py-4 bg-gray-50 flex items-center justify-center p-4">
-          <div className="w-full max-w-md text-center bg-white shadow-2xl rounded-xl p-8 md:p-10 border border-gray-100">
-            <CheckCircle className="mx-auto h-16 w-16 text-green-500 mb-4" />
-            <h2 className="text-2xl font-bold text-tech-dark mb-2">
-              Password Changed Successfully!
-            </h2>
-            <p className="text-gray-600 mb-6">
-              Your password has been securely updated. You can now log in to
-              your account with your new credentials.
+      <div className="min-h-screen flex flex-col bg-slate-50">
+        <Logo isAuthenticated={hasSession} />
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
+          <div className="w-full max-w-md text-center bg-white border border-slate-200 rounded-2xl p-6 sm:p-8">
+            <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-4">
+              <CheckCircle className="h-6 w-6" />
+            </div>
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 mb-2">
+              Password updated
+            </h1>
+            <p className="text-sm text-slate-600 mb-6 leading-relaxed">
+              Your Techinika password has been securely updated. You can now
+              continue with your new credentials.
             </p>
             <Link
-              href="/"
-              className="inline-flex items-center justify-center py-3 px-6 rounded-lg shadow-md text-lg font-semibold text-white transition duration-200 bg-tech-primary bg-primary hover:scale-110 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-tech-primary/50"
+              href={continueHref}
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-5 rounded-lg text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 transition-colors"
             >
-              <LogIn className="h-5 w-5 mr-2" />
-              Go to Login
+              <LogIn className="h-4 w-4" />
+              <span>
+                {safeRedirect ? "Continue" : hasSession ? "Back to Account" : "Go to Sign In"}
+              </span>
             </Link>
           </div>
-        </div>
+        </main>
       </div>
     );
   }
 
   return (
-    <div>
-      <Logo />
-      <div className="py-4 bg-gray-50 flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white shadow-2xl rounded-xl p-8 md:p-10 border border-gray-100">
+    <div className="min-h-screen flex flex-col bg-slate-50">
+      <Logo isAuthenticated={hasSession} />
+      <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
+        <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 sm:p-8">
           <PageTitle
-            title="Set New Password"
-            description="Secure your account by creating a new, strong password.
-"
+            title="Set new password"
+            description="Create a strong password with at least 12 characters."
           />
 
-          <form onSubmit={handleSubmit} className="space-y-6">
+          <form onSubmit={handleSubmit} className="space-y-4">
             {error && (
               <div
-                className="p-3 text-sm font-medium rounded-lg border text-red-700 bg-red-50 border-red-300 flex items-center"
+                className="p-3 text-sm font-medium rounded-lg border text-red-700 bg-red-50 border-red-200 flex items-center gap-2"
                 role="alert"
               >
-                <AlertCircle className="h-4 w-4 mr-2" /> {error}
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{error}</span>
               </div>
             )}
 
@@ -164,7 +188,7 @@ const ChangePasswordPage = () => {
               id="newPassword"
               icon={Lock}
               type="password"
-              placeholder="Enter your new password"
+              placeholder="Enter new password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               required
@@ -173,14 +197,14 @@ const ChangePasswordPage = () => {
             />
 
             <p
-              className={`-mt-4 text-xs font-semibold ${
+              className={`text-xs font-medium ${
                 passwordValidation === "Strong password."
-                  ? "text-green-600"
-                  : "text-orange-500"
+                  ? "text-emerald-700"
+                  : "text-slate-500"
               }`}
             >
               {passwordValidation ||
-                "Minimum 12 characters, including upper/lower, number, and special character."}
+                "Minimum 12 characters with upper/lower, number, and symbol."}
             </p>
 
             <InputField
@@ -188,7 +212,7 @@ const ChangePasswordPage = () => {
               id="confirmPassword"
               icon={Lock}
               type="password"
-              placeholder="Confirm your new password"
+              placeholder="Confirm new password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               required
@@ -199,19 +223,16 @@ const ChangePasswordPage = () => {
             <button
               type="button"
               onClick={handleGeneratePassword}
-              className="flex items-center text-sm font-medium text-tech-primary hover:text-cyan-600 transition"
+              className="inline-flex items-center gap-1.5 min-h-[40px] text-xs font-semibold text-blue-600 hover:text-blue-700 transition-colors"
             >
-              <RefreshCw className="h-4 w-4 mr-2" />
-              Auto-Generate Strong Password
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Auto-generate strong password</span>
             </button>
 
-            <Button
-              loading={loading}
-              text="Update Password"
-            />
+            <Button loading={loading} text="Update Password" />
           </form>
         </div>
-      </div>
+      </main>
     </div>
   );
 };

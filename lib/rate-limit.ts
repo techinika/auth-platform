@@ -3,8 +3,18 @@ const MAX_REQUESTS = 10;
 
 const buckets = new Map<string, { count: number; resetAt: number }>();
 
+function pruneExpiredBuckets(now: number) {
+  if (buckets.size < 500) return;
+  for (const [key, bucket] of buckets.entries()) {
+    if (bucket.resetAt <= now) {
+      buckets.delete(key);
+    }
+  }
+}
+
 export function isRateLimited(key: string, max = MAX_REQUESTS, windowMs = WINDOW_MS): boolean {
   const now = Date.now();
+  pruneExpiredBuckets(now);
   const bucket = buckets.get(key);
   if (!bucket || bucket.resetAt <= now) {
     buckets.set(key, { count: 1, resetAt: now + windowMs });

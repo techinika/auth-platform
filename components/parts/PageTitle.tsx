@@ -8,10 +8,12 @@ function PageTitle({
   description: string;
 }) {
   return (
-    <header className="text-center mb-8">
-      <h1 className="text-2xl font-extrabold text-primary mb-2">{title} </h1>
-      <p className="text-sm text-gray-500">{description} </p>
-    </header>
+    <div className="mb-6">
+      <h1 className="text-2xl font-bold tracking-tight text-slate-900 mb-1.5 text-balance">
+        {title}
+      </h1>
+      <p className="text-sm text-slate-600 leading-relaxed">{description}</p>
+    </div>
   );
 }
 

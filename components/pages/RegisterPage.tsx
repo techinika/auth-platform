@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, type ChangeEvent } from "react";
+import { useState, useMemo, useEffect, type ChangeEvent } from "react";
 import {
   Mail,
   Lock,
@@ -16,6 +16,10 @@ import {
   RefreshCw,
   Eye,
   EyeOff,
+  ArrowUpRight,
+  Users,
+  HelpCircle,
+  BookOpen,
 } from "lucide-react";
 import Link from "next/link";
 import { Logo } from "../parts/Logo";
@@ -24,8 +28,37 @@ import { InputField } from "../ui/input";
 import { SectionTitle } from "../parts/SectionTitle";
 import PageTitle from "../parts/PageTitle";
 import Button from "../ui/button";
-import { ROLES } from "./StatusPage";
-import { getSafeRedirect } from "@/lib/redirect";
+import { getRedirectDisplayLabel, getSafeRedirect } from "@/lib/redirect";
+import { validatePasswordStrength } from "@/lib/validation";
+import type { Role } from "@/types/role";
+
+export const ACCOUNT_ROLES: Role[] = [
+  {
+    id: "reader",
+    title: "Member / Reader",
+    description: "Access Techinika apps, comment, and save your profile.",
+    icon: BookOpen,
+    color: "bg-blue-600",
+    disabled: false,
+  },
+  {
+    id: "manager",
+    title: "Manage a Company",
+    description:
+      "Access company analytics, manage content, and oversee team members.",
+    icon: Users,
+    color: "bg-blue-600",
+    disabled: false,
+  },
+  {
+    id: "undecided",
+    title: "Not Sure Yet",
+    description: "Still exploring the ecosystem. You can update this anytime.",
+    icon: HelpCircle,
+    color: "bg-blue-600",
+    disabled: false,
+  },
+];
 
 const RegisterPage = () => {
   const initialData = {
@@ -45,19 +78,50 @@ const RegisterPage = () => {
   };
 
   const [formData, setFormData] = useState(initialData);
-  const [joinAs, setJoinAs] = useState("undecided");
+  const [joinAs, setJoinAs] = useState("reader");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [isPasswordGenerated, setIsPasswordGenerated] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [appInfo, setAppInfo] = useState<{
+    name: string;
+    allowed_origins: string[];
+  } | null>(null);
 
-  const redirect = useMemo(
-    () => (typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("redirect") : null),
-    [],
+  const queryParams = useMemo(() => {
+    if (typeof window === "undefined") {
+      return { redirect: null, clientId: null, responseType: null };
+    }
+    const params = new URLSearchParams(window.location.search);
+    return {
+      redirect: params.get("redirect"),
+      clientId: params.get("client_id"),
+      responseType: params.get("response_type"),
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!queryParams.clientId) return;
+    fetch(`/api/auth/authorize?client_id=${encodeURIComponent(queryParams.clientId)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.app) setAppInfo(data.app);
+      })
+      .catch(() => {});
+  }, [queryParams.clientId]);
+
+  const extraOrigins = useMemo(() => appInfo?.allowed_origins || [], [appInfo]);
+  const safeRedirect = useMemo(
+    () => getSafeRedirect(queryParams.redirect, extraOrigins),
+    [queryParams.redirect, extraOrigins],
+  );
+  const redirectLabel = useMemo(
+    () => getRedirectDisplayLabel(queryParams.redirect, extraOrigins),
+    [queryParams.redirect, extraOrigins],
   );
 
   const handleChange = (
-    e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
+    e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
   ) => {
     const { name, value } = e.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
@@ -85,8 +149,9 @@ const RegisterPage = () => {
       return;
     }
 
-    if (joinAs === "author" && !formData.externalLink) {
-      setError("As an Author, you must provide a link to your previous work.");
+    const strengthError = validatePasswordStrength(formData.password);
+    if (strengthError) {
+      setError(strengthError);
       setLoading(false);
       return;
     }
@@ -95,6 +160,7 @@ const RegisterPage = () => {
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           ...formData,
           role: joinAs,
@@ -109,43 +175,85 @@ const RegisterPage = () => {
         return;
       }
 
-      const safeRedirect = getSafeRedirect(redirect);
-      const target = safeRedirect
-        ? `/?redirect=${encodeURIComponent(safeRedirect)}`
-        : "/";
-      window.location.href = target;
+      if (data.authenticated) {
+        if (queryParams.redirect) {
+          try {
+            const authRes = await fetch("/api/auth/authorize", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              credentials: "include",
+              body: JSON.stringify({
+                redirect: queryParams.redirect,
+                client_id: queryParams.clientId,
+                response_type: queryParams.responseType,
+              }),
+            });
+            if (authRes.ok) {
+              const authData = await authRes.json();
+              window.location.href = authData.redirectUrl || safeRedirect || "/status";
+              return;
+            }
+          } catch {
+            // fallback
+          }
+        }
+        window.location.href = safeRedirect || "/status";
+        return;
+      }
+
+      const sp = new URLSearchParams();
+      if (queryParams.redirect) sp.set("redirect", queryParams.redirect);
+      if (queryParams.clientId) sp.set("client_id", queryParams.clientId);
+      if (queryParams.responseType) sp.set("response_type", queryParams.responseType);
+      const qs = sp.toString();
+      window.location.href = qs ? `/?${qs}` : "/";
     } catch (err) {
       console.error(err);
       setError("Server error.");
-    } finally {
       setLoading(false);
     }
   };
 
   const passwordValidation = useMemo(() => {
     if (!formData.password) return "";
-    if (formData.password.length < 12)
-      return "Password must be at least 12 characters.";
-    if (!/[A-Z]/.test(formData.password)) return "Needs an uppercase letter.";
-    if (!/[a-z]/.test(formData.password)) return "Needs a lowercase letter.";
-    if (!/\d/.test(formData.password)) return "Needs a number.";
-    if (!/[!@#$%^&*]/.test(formData.password))
-      return "Needs a special character.";
-    return "Strong password.";
+    return validatePasswordStrength(formData.password) || "Strong password.";
   }, [formData.password]);
 
+  const signInHref = (() => {
+    const sp = new URLSearchParams();
+    if (queryParams.redirect) sp.set("redirect", queryParams.redirect);
+    if (queryParams.clientId) sp.set("client_id", queryParams.clientId);
+    if (queryParams.responseType) sp.set("response_type", queryParams.responseType);
+    const qs = sp.toString();
+    return qs ? `/?${qs}` : "/";
+  })();
+
   return (
-    <div>
+    <div className="min-h-screen flex flex-col bg-slate-50">
       <Logo />
-      <div className="py-4 bg-gray-50 flex items-center justify-center p-4">
-        <div className="w-full max-w-4xl bg-white shadow-3xl rounded-xl p-6 md:p-12 border border-gray-100">
+      <main className="flex-1 py-6 px-4 sm:px-6 flex justify-center">
+        <div className="w-full max-w-3xl bg-white border border-slate-200 rounded-2xl p-5 sm:p-8 lg:p-10 h-fit">
           <PageTitle
-            title="Register an Account"
-            description="Create an account to manage a company or join Techinika as a contributor."
+            title="Create your Techinika account"
+            description="One profile for managing organizations, apps, and publishing across Techinika."
           />
-          <form onSubmit={handleSubmit} className="space-y-10">
+
+          {(appInfo || redirectLabel) && (
+            <div className="mb-6 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 flex items-center gap-2">
+              <ArrowUpRight className="h-4 w-4 text-blue-600 shrink-0" />
+              <span className="truncate">
+                After creating your account, you will continue to{" "}
+                <strong>{appInfo?.name || redirectLabel}</strong>
+              </span>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-8">
             {error && (
-              <div className="p-4 text-sm font-medium text-red-700 bg-red-50 border border-red-300 rounded-lg">
+              <div
+                className="p-3.5 text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg"
+                role="alert"
+              >
                 {error}
               </div>
             )}
@@ -154,33 +262,33 @@ const RegisterPage = () => {
               <SectionTitle
                 icon={Lock}
                 title="Account Credentials"
-                description="Set up your secure login details."
+                description="Set your login email and a strong password."
               />
 
-              <div className="grid md:grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <InputField
                   label="Email Address"
                   id="email"
                   icon={Mail}
                   type="email"
-                  placeholder="example@techinika.com"
+                  placeholder="you@techinika.com"
                   value={formData.email}
                   onChange={handleChange}
                   required
                   autoComplete="email"
                 />
 
-                <div className="space-y-4 md:col-span-2 lg:col-span-1">
+                <div className="space-y-3">
                   <div>
                     <label
                       htmlFor="password"
-                      className="block text-sm font-medium text-gray-700 mb-2"
+                      className="block text-sm font-medium text-slate-700 mb-1.5"
                     >
                       Password
                     </label>
                     <div className="relative">
-                      <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
-                        <Lock className="h-5 w-5 text-gray-400" />
+                      <div className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none">
+                        <Lock className="h-4 w-4 text-slate-400" />
                       </div>
                       <input
                         type={showPassword ? "text" : "password"}
@@ -189,38 +297,35 @@ const RegisterPage = () => {
                         value={formData.password}
                         onChange={handleChange}
                         required
-                        className="w-full pl-10 pr-10 py-3 border border-gray-300 rounded-lg focus:ring-tech-primary focus:border-tech-primary transition duration-150 shadow-sm text-sm"
-                        placeholder="••••••••"
+                        className="w-full min-h-[44px] pl-10 pr-12 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                        placeholder="••••••••••••"
                         autoComplete="new-password"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword(!showPassword)}
-                        className="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-500 hover:text-tech-primary transition"
+                        className="absolute inset-y-0 right-0 min-w-[44px] flex items-center justify-center text-slate-500 hover:text-slate-900 transition-colors"
                         title={showPassword ? "Hide password" : "Show password"}
                       >
                         {showPassword ? (
-                          <EyeOff className="h-5 w-5" />
+                          <EyeOff className="h-4 w-4" />
                         ) : (
-                          <Eye className="h-5 w-5" />
+                          <Eye className="h-4 w-4" />
                         )}
                       </button>
                     </div>
-
-                    {/* Password Strength/Validation */}
                     <p
-                      className={`mt-2 text-xs font-semibold ${
+                      className={`mt-1.5 text-xs font-medium ${
                         passwordValidation === "Strong password."
-                          ? "text-green-600"
-                          : "text-orange-500"
+                          ? "text-emerald-700"
+                          : "text-slate-500"
                       }`}
                     >
                       {passwordValidation ||
-                        "Minimum 12 characters, including upper/lower, number, and special character."}
+                        "Minimum 12 characters with upper/lower, number, and symbol."}
                     </p>
                   </div>
 
-                  {/* Confirm Password Input */}
                   <InputField
                     label="Confirm Password"
                     id="confirmPassword"
@@ -233,16 +338,17 @@ const RegisterPage = () => {
                     autoComplete="new-password"
                   />
 
-                  {/* Password Generator Button */}
                   <button
                     type="button"
                     onClick={handleGeneratePassword}
-                    className="flex items-center text-sm font-medium text-tech-primary hover:text-cyan-600 transition"
+                    className="inline-flex items-center gap-1.5 min-h-[40px] text-xs font-semibold text-blue-600 hover:text-blue-700 transition-colors"
                   >
-                    <RefreshCw className="h-4 w-4 mr-2" />
-                    {isPasswordGenerated
-                      ? "Password Generated!"
-                      : "Auto-Generate Strong Password"}
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>
+                      {isPasswordGenerated
+                        ? "Strong password generated"
+                        : "Auto-generate strong password"}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -251,11 +357,11 @@ const RegisterPage = () => {
             <section>
               <SectionTitle
                 icon={User}
-                title="Public Profile Information"
-                description="Information visible to other users and companies."
+                title="Public Identity"
+                description="Profile information shared with apps you authorize."
               />
 
-              <div className="grid md:grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <InputField
                   label="Full Name"
                   id="name"
@@ -267,26 +373,25 @@ const RegisterPage = () => {
                 />
 
                 <InputField
-                  label="Username (Unique)"
+                  label="Username"
                   id="username"
                   icon={Code}
-                  placeholder="janedoe123 (No spaces or special characters)"
+                  placeholder="janedoe"
                   value={formData.username}
                   onChange={handleChange}
                   required
-                  pattern="^[a-zA-Z0-9_-]+$"
-                  title="Username can only contain letters, numbers, hyphens, and underscores."
+                  pattern="^[a-zA-Z0-9_-]{3,30}$"
+                  title="3-30 characters using letters, numbers, hyphens, and underscores."
                 />
 
                 <div className="md:col-span-2">
                   <InputField
-                    label="Title (Short Bio/Headline)"
+                    label="Headline / Title"
                     id="title"
                     icon={Aperture}
-                    placeholder="Full Stack Developer, Senior Marketing Strategist, etc."
+                    placeholder="Product Engineer, Founder, Operations Lead..."
                     value={formData.title}
                     onChange={handleChange}
-                    required
                     maxLength={100}
                   />
                 </div>
@@ -294,39 +399,37 @@ const RegisterPage = () => {
                 <div className="md:col-span-2">
                   <label
                     htmlFor="bio"
-                    className="block text-sm font-medium text-gray-700 mb-2"
+                    className="block text-sm font-medium text-slate-700 mb-1.5"
                   >
-                    Bio (About You)
+                    Bio
                   </label>
                   <textarea
                     id="bio"
                     name="bio"
                     value={formData.bio}
                     onChange={handleChange}
-                    required
-                    rows={4}
-                    className="w-full p-3 border border-gray-300 rounded-lg focus:ring-tech-primary focus:border-tech-primary transition duration-150 shadow-sm text-sm"
-                    placeholder="Tell us about your background, skills, and what you are passionate about."
+                    rows={3}
+                    className="w-full p-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                    placeholder="Short overview about you or your work (optional)."
                     maxLength={500}
                   />
                 </div>
               </div>
             </section>
 
-            {/* --- SECTION 3: SOCIAL & LOCATION --- */}
             <section>
               <SectionTitle
                 icon={Link2}
-                title="Connect & Locate"
-                description="Link your professional and social profiles."
+                title="Links & Location (Optional)"
+                description="Connect your website or social profiles."
               />
 
-              <div className="grid md:grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <InputField
-                  label="Portfolio/External Link"
+                  label="Website / Portfolio"
                   id="externalLink"
                   icon={Link2}
-                  placeholder="https://yourportfolio.com (Required for Authors)"
+                  placeholder="https://example.com"
                   value={formData.externalLink}
                   onChange={handleChange}
                   type="url"
@@ -335,7 +438,7 @@ const RegisterPage = () => {
                   label="Location"
                   id="location"
                   icon={MapPin}
-                  placeholder="San Francisco, CA or Remote"
+                  placeholder="Kigali, Rwanda or Remote"
                   value={formData.location}
                   onChange={handleChange}
                 />
@@ -343,12 +446,12 @@ const RegisterPage = () => {
                   label="X (Twitter) Handle"
                   id="xHandle"
                   icon={X}
-                  placeholder="@yourhandle"
+                  placeholder="yourhandle"
                   value={formData.xHandle}
                   onChange={handleChange}
                 />
                 <InputField
-                  label="LinkedIn Profile URL"
+                  label="LinkedIn URL"
                   id="linkedinLink"
                   icon={Linkedin}
                   placeholder="https://linkedin.com/in/..."
@@ -357,19 +460,19 @@ const RegisterPage = () => {
                   type="url"
                 />
                 <InputField
-                  label="GitHub Handle"
+                  label="GitHub Username"
                   id="githubHandle"
                   icon={Github}
-                  placeholder="your-github-username"
+                  placeholder="your-github"
                   value={formData.githubHandle}
                   onChange={handleChange}
                 />
                 <InputField
-                  label="Profile Picture URL (Mock)"
+                  label="Avatar URL"
                   id="profilePicture"
                   icon={Aperture}
-                  placeholder="https://placehold.co/150x150"
-                  value={formData.profilePicture || ""}
+                  placeholder="https://example.com/avatar.jpg"
+                  value={formData.profilePicture}
                   onChange={handleChange}
                   type="url"
                 />
@@ -379,20 +482,19 @@ const RegisterPage = () => {
             <section>
               <SectionTitle
                 icon={Briefcase}
-                title="How Would You Like to Join?"
-                description="Choose your primary role on the platform. This determines your initial permissions."
+                title="Primary Role"
+                description="Select how you plan to use Techinika."
               />
 
-              <div className="grid md:grid-cols-2 gap-4">
-                {ROLES.map((option) => (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {ACCOUNT_ROLES.map((option) => (
                   <label
                     key={option.id}
-                    className={`p-5 rounded-xl border-2 cursor-pointer transition duration-200
-                            ${
-                              joinAs === option.id
-                                ? "border-tech-primary bg-cyan-50 shadow-lg"
-                                : "border-gray-200 hover:border-tech-primary/50"
-                            }`}
+                    className={`p-4 rounded-xl border cursor-pointer transition-colors min-h-[44px] flex flex-col justify-between ${
+                      joinAs === option.id
+                        ? "border-blue-600 bg-blue-50/60"
+                        : "border-slate-200 bg-white hover:border-slate-300"
+                    }`}
                   >
                     <input
                       type="radio"
@@ -400,71 +502,40 @@ const RegisterPage = () => {
                       value={option.id}
                       checked={joinAs === option.id}
                       onChange={() => setJoinAs(option.id)}
-                      disabled={option?.disabled}
                       className="hidden"
                     />
-                    <div className="flex flex-col items-start">
+                    <div>
                       <option.icon
-                        className={`h-6 w-6 mb-3 ${
-                          joinAs === option.id
-                            ? "text-tech-primary"
-                            : "text-gray-500"
+                        className={`h-5 w-5 mb-2.5 ${
+                          joinAs === option.id ? "text-blue-600" : "text-slate-500"
                         }`}
                       />
-                      <span className="font-semibold text-gray-800">
+                      <div className="text-sm font-semibold text-slate-900">
                         {option.title}
-                      </span>
-                      <span className="text-xs text-gray-500 mt-1">
+                      </div>
+                      <div className="text-xs text-slate-600 mt-1 leading-relaxed">
                         {option.description}
-                      </span>
+                      </div>
                     </div>
                   </label>
                 ))}
               </div>
-
-              {joinAs === "author" && (
-                <div className="mt-6 p-4 bg-yellow-50 border-l-4 border-yellow-500 text-yellow-800 rounded-lg">
-                  <p className="font-semibold text-sm">
-                    Author Review Required
-                  </p>
-                  <p className="text-xs">
-                    By selecting **Author/Contributor**, your account will be
-                    marked as **Pending Review**. We will review your provided
-                    links/work and either approve your request, reject it, or
-                    contact you for more information within 48 hours.
-                  </p>
-                </div>
-              )}
-
-              {joinAs === "admin" && (
-                <div className="mt-6 p-4 bg-blue-50 border-l-4 border-blue-500 text-blue-800 rounded-lg">
-                  <p className="font-semibold text-sm">Company Creation</p>
-                  <p className="text-xs">
-                    As a Company Admin, you will be prompted to create your
-                    company profile and organization details immediately after
-                    successful registration.
-                  </p>
-                </div>
-              )}
             </section>
 
-            <Button
-              loading={loading}
-              text="Create Account"
-            />
+            <Button loading={loading} text="Create Account" />
           </form>
 
-          <div className="mt-8 text-center text-sm text-gray-500">
+          <div className="mt-6 pt-5 border-t border-slate-200 text-center text-sm text-slate-600">
             Already have an account?{" "}
             <Link
-              href={redirect ? `/?redirect=${encodeURIComponent(redirect)}` : "/"}
-              className="font-semibold text-primary hover:text-tech-primary transition"
+              href={signInHref}
+              className="font-semibold text-blue-600 hover:text-blue-700 hover:underline transition-colors"
             >
-              Sign In
+              Sign in
             </Link>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 };

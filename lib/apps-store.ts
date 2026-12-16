@@ -1,0 +1,544 @@
+import crypto from "node:crypto";
+import { isSupabaseConfigured, supabaseAdmin } from "@/supabase/supabase";
+import type { AuthorRecord } from "./authors";
+
+export const APP_SCOPES = [
+  {
+    id: "profile:basic",
+    label: "Basic Identity",
+    description: "User ID, full name, username, avatar URL, and primary role.",
+  },
+  {
+    id: "profile:email",
+    label: "Email Address",
+    description: "Verified account email address.",
+  },
+  {
+    id: "profile:bio",
+    label: "Profile Details",
+    description: "Headline title, bio, location, and language preference.",
+  },
+  {
+    id: "profile:social",
+    label: "Social & Portfolio Links",
+    description: "Website link and X, GitHub, and LinkedIn handles.",
+  },
+  {
+    id: "profile:admin",
+    label: "Account Status & Admin Flags",
+    description: "Account active status and organization admin permissions.",
+  },
+] as const;
+
+export type AppScopeId = (typeof APP_SCOPES)[number]["id"];
+
+export const VALID_SCOPE_IDS = new Set<string>(APP_SCOPES.map((s) => s.id));
+
+export interface AuthAppRecord {
+  id: string;
+  name: string;
+  description: string | null;
+  app_url: string;
+  client_id: string;
+  client_secret_hash: string;
+  client_secret_prefix: string;
+  allowed_origins: string[];
+  redirect_uris: string[];
+  allowed_scopes: AppScopeId[];
+  owner_id: string | null;
+  is_active: boolean;
+  is_system?: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PublicAuthApp {
+  id: string;
+  name: string;
+  description: string | null;
+  app_url: string;
+  client_id: string;
+  client_secret_prefix: string;
+  allowed_origins: string[];
+  redirect_uris: string[];
+  allowed_scopes: AppScopeId[];
+  owner_id: string | null;
+  is_active: boolean;
+  is_system: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+interface AuthCodeEntry {
+  code: string;
+  userId: string;
+  clientId: string;
+  expiresAt: number;
+}
+
+const globalAppsStore = globalThis as unknown as {
+  __techinikaAppsMap?: Map<string, AuthAppRecord>;
+  __techinikaAuthCodes?: Map<string, AuthCodeEntry>;
+  __techinikaAppsDbDisabled?: boolean;
+};
+
+function hashSecret(secret: string): string {
+  return crypto.createHash("sha256").update(secret).digest("hex");
+}
+
+function generateClientCredentials() {
+  const clientId = `tka_app_${crypto.randomBytes(10).toString("hex")}`;
+  const rawSecret = `tka_sec_${crypto.randomBytes(24).toString("hex")}`;
+  return {
+    clientId,
+    rawSecret,
+    secretHash: hashSecret(rawSecret),
+    secretPrefix: rawSecret.slice(0, 14) + "...",
+  };
+}
+
+function getMemoryAppsMap(): Map<string, AuthAppRecord> {
+  if (!globalAppsStore.__techinikaAppsMap) {
+    const now = new Date().toISOString();
+    const map = new Map<string, AuthAppRecord>();
+
+    const defaults: Array<Omit<AuthAppRecord, "client_secret_hash" | "client_secret_prefix">> = [
+      {
+        id: "11111111-1111-4111-8111-111111111101",
+        name: "Techinika Platform",
+        description: "Company management, public platform, and member services.",
+        app_url: "https://techinika.com",
+        client_id: "tka_app_techinika_web",
+        allowed_origins: ["https://techinika.com", "https://www.techinika.com"],
+        redirect_uris: ["https://techinika.com/companies/manage", "https://techinika.com"],
+        allowed_scopes: ["profile:basic", "profile:email", "profile:bio"],
+        owner_id: null,
+        is_active: true,
+        is_system: true,
+        created_at: now,
+        updated_at: now,
+      },
+      {
+        id: "11111111-1111-4111-8111-111111111102",
+        name: "Techinika Editorial",
+        description: "Author publishing desk and editorial review workspace.",
+        app_url: process.env.NEXT_PUBLIC_AUTHOR_DASHBOARD_URL || "https://editorial.techinika.com",
+        client_id: "tka_app_editorial_cms",
+        allowed_origins: [
+          process.env.NEXT_PUBLIC_AUTHOR_DASHBOARD_URL || "https://editorial.techinika.com",
+        ],
+        redirect_uris: [
+          process.env.NEXT_PUBLIC_AUTHOR_DASHBOARD_URL || "https://editorial.techinika.com",
+        ],
+        allowed_scopes: ["profile:basic", "profile:email", "profile:bio", "profile:social"],
+        owner_id: null,
+        is_active: true,
+        is_system: true,
+        created_at: now,
+        updated_at: now,
+      },
+      {
+        id: "11111111-1111-4111-8111-111111111103",
+        name: "Organization Console",
+        description: "Organization settings, team roles, and company directory.",
+        app_url: process.env.NEXT_PUBLIC_ORG_DASHBOARD_URL || "https://org.techinika.com",
+        client_id: "tka_app_org_cms",
+        allowed_origins: [
+          process.env.NEXT_PUBLIC_ORG_DASHBOARD_URL || "https://org.techinika.com",
+        ],
+        redirect_uris: [
+          process.env.NEXT_PUBLIC_ORG_DASHBOARD_URL || "https://org.techinika.com",
+        ],
+        allowed_scopes: ["profile:basic", "profile:email", "profile:admin"],
+        owner_id: null,
+        is_active: true,
+        is_system: true,
+        created_at: now,
+        updated_at: now,
+      },
+    ];
+
+    for (const item of defaults) {
+      map.set(item.id, {
+        ...item,
+        client_secret_hash: hashSecret(crypto.randomBytes(24).toString("hex")),
+        client_secret_prefix: "tka_sec_system...",
+      });
+    }
+
+    globalAppsStore.__techinikaAppsMap = map;
+  }
+  return globalAppsStore.__techinikaAppsMap;
+}
+
+function getCodesMap(): Map<string, AuthCodeEntry> {
+  if (!globalAppsStore.__techinikaAuthCodes) {
+    globalAppsStore.__techinikaAuthCodes = new Map<string, AuthCodeEntry>();
+  }
+  return globalAppsStore.__techinikaAuthCodes;
+}
+
+export function toPublicApp(app: AuthAppRecord): PublicAuthApp {
+  return {
+    id: app.id,
+    name: app.name,
+    description: app.description,
+    app_url: app.app_url,
+    client_id: app.client_id,
+    client_secret_prefix: app.client_secret_prefix,
+    allowed_origins: app.allowed_origins || [],
+    redirect_uris: app.redirect_uris || [],
+    allowed_scopes: app.allowed_scopes || ["profile:basic"],
+    owner_id: app.owner_id,
+    is_active: app.is_active,
+    is_system: Boolean(app.is_system),
+    created_at: app.created_at,
+    updated_at: app.updated_at,
+  };
+}
+
+function isMissingTableError(err: { code?: string; message?: string } | null): boolean {
+  if (!err) return false;
+  return (
+    err.code === "42P01" ||
+    err.code === "PGRST205" ||
+    Boolean(err.message?.includes("auth_apps"))
+  );
+}
+
+export async function listAllApps(): Promise<AuthAppRecord[]> {
+  if (isSupabaseConfigured && !globalAppsStore.__techinikaAppsDbDisabled) {
+    const { data, error } = await supabaseAdmin
+      .from("auth_apps")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (!error && Array.isArray(data)) {
+      return data as AuthAppRecord[];
+    }
+    if (isMissingTableError(error)) {
+      globalAppsStore.__techinikaAppsDbDisabled = true;
+    }
+  }
+  return Array.from(getMemoryAppsMap().values());
+}
+
+export async function getAppById(id: string): Promise<AuthAppRecord | null> {
+  if (isSupabaseConfigured && !globalAppsStore.__techinikaAppsDbDisabled) {
+    const { data, error } = await supabaseAdmin
+      .from("auth_apps")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (!error && data) return data as AuthAppRecord;
+    if (isMissingTableError(error)) {
+      globalAppsStore.__techinikaAppsDbDisabled = true;
+    }
+  }
+  return getMemoryAppsMap().get(id) || null;
+}
+
+export async function getAppByClientId(clientId: string): Promise<AuthAppRecord | null> {
+  if (!clientId) return null;
+  if (isSupabaseConfigured && !globalAppsStore.__techinikaAppsDbDisabled) {
+    const { data, error } = await supabaseAdmin
+      .from("auth_apps")
+      .select("*")
+      .eq("client_id", clientId)
+      .maybeSingle();
+
+    if (!error && data) return data as AuthAppRecord;
+    if (isMissingTableError(error)) {
+      globalAppsStore.__techinikaAppsDbDisabled = true;
+    }
+  }
+  return (
+    Array.from(getMemoryAppsMap().values()).find((a) => a.client_id === clientId) ||
+    null
+  );
+}
+
+export async function createAppRecord(input: {
+  name: string;
+  description: string | null;
+  app_url: string;
+  allowed_origins: string[];
+  redirect_uris: string[];
+  allowed_scopes: AppScopeId[];
+  owner_id: string;
+}): Promise<{ app: AuthAppRecord; clientSecret: string }> {
+  const creds = generateClientCredentials();
+  const now = new Date().toISOString();
+  const newRecord: AuthAppRecord = {
+    id: crypto.randomUUID(),
+    name: input.name,
+    description: input.description,
+    app_url: input.app_url,
+    client_id: creds.clientId,
+    client_secret_hash: creds.secretHash,
+    client_secret_prefix: creds.secretPrefix,
+    allowed_origins: input.allowed_origins,
+    redirect_uris: input.redirect_uris,
+    allowed_scopes: input.allowed_scopes,
+    owner_id: input.owner_id,
+    is_active: true,
+    is_system: false,
+    created_at: now,
+    updated_at: now,
+  };
+
+  if (isSupabaseConfigured && !globalAppsStore.__techinikaAppsDbDisabled) {
+    const { data, error } = await supabaseAdmin
+      .from("auth_apps")
+      .insert({
+        id: newRecord.id,
+        name: newRecord.name,
+        description: newRecord.description,
+        app_url: newRecord.app_url,
+        client_id: newRecord.client_id,
+        client_secret_hash: newRecord.client_secret_hash,
+        client_secret_prefix: newRecord.client_secret_prefix,
+        allowed_origins: newRecord.allowed_origins,
+        redirect_uris: newRecord.redirect_uris,
+        allowed_scopes: newRecord.allowed_scopes,
+        owner_id: newRecord.owner_id,
+        is_active: true,
+      })
+      .select("*")
+      .single();
+
+    if (!error && data) {
+      return { app: data as AuthAppRecord, clientSecret: creds.rawSecret };
+    }
+    if (isMissingTableError(error)) {
+      globalAppsStore.__techinikaAppsDbDisabled = true;
+    } else if (error) {
+      throw new Error(error.message);
+    }
+  }
+
+  getMemoryAppsMap().set(newRecord.id, newRecord);
+  return { app: newRecord, clientSecret: creds.rawSecret };
+}
+
+export async function updateAppRecord(
+  id: string,
+  updates: Partial<{
+    name: string;
+    description: string | null;
+    app_url: string;
+    allowed_origins: string[];
+    redirect_uris: string[];
+    allowed_scopes: AppScopeId[];
+    is_active: boolean;
+  }>,
+): Promise<AuthAppRecord | null> {
+  const now = new Date().toISOString();
+
+  if (isSupabaseConfigured && !globalAppsStore.__techinikaAppsDbDisabled) {
+    const { data, error } = await supabaseAdmin
+      .from("auth_apps")
+      .update({ ...updates, updated_at: now })
+      .eq("id", id)
+      .select("*")
+      .maybeSingle();
+
+    if (!error && data) return data as AuthAppRecord;
+    if (isMissingTableError(error)) {
+      globalAppsStore.__techinikaAppsDbDisabled = true;
+    } else if (error) {
+      throw new Error(error.message);
+    }
+  }
+
+  const map = getMemoryAppsMap();
+  const existing = map.get(id);
+  if (!existing) return null;
+  const updated: AuthAppRecord = {
+    ...existing,
+    ...updates,
+    updated_at: now,
+  };
+  map.set(id, updated);
+  return updated;
+}
+
+export async function rotateAppSecretRecord(
+  id: string,
+): Promise<{ app: AuthAppRecord; clientSecret: string } | null> {
+  const rawSecret = `tka_sec_${crypto.randomBytes(24).toString("hex")}`;
+  const secretHash = hashSecret(rawSecret);
+  const secretPrefix = rawSecret.slice(0, 14) + "...";
+  const now = new Date().toISOString();
+
+  if (isSupabaseConfigured && !globalAppsStore.__techinikaAppsDbDisabled) {
+    const { data, error } = await supabaseAdmin
+      .from("auth_apps")
+      .update({
+        client_secret_hash: secretHash,
+        client_secret_prefix: secretPrefix,
+        updated_at: now,
+      })
+      .eq("id", id)
+      .select("*")
+      .maybeSingle();
+
+    if (!error && data) {
+      return { app: data as AuthAppRecord, clientSecret: rawSecret };
+    }
+    if (isMissingTableError(error)) {
+      globalAppsStore.__techinikaAppsDbDisabled = true;
+    } else if (error) {
+      throw new Error(error.message);
+    }
+  }
+
+  const map = getMemoryAppsMap();
+  const existing = map.get(id);
+  if (!existing) return null;
+  const updated: AuthAppRecord = {
+    ...existing,
+    client_secret_hash: secretHash,
+    client_secret_prefix: secretPrefix,
+    updated_at: now,
+  };
+  map.set(id, updated);
+  return { app: updated, clientSecret: rawSecret };
+}
+
+export async function deleteAppRecord(id: string): Promise<boolean> {
+  if (isSupabaseConfigured && !globalAppsStore.__techinikaAppsDbDisabled) {
+    const { error } = await supabaseAdmin.from("auth_apps").delete().eq("id", id);
+    if (!error) return true;
+    if (isMissingTableError(error)) {
+      globalAppsStore.__techinikaAppsDbDisabled = true;
+    } else {
+      throw new Error(error.message);
+    }
+  }
+
+  return getMemoryAppsMap().delete(id);
+}
+
+export function verifyAppSecret(app: AuthAppRecord, candidateSecret: string): boolean {
+  if (!candidateSecret || !app.client_secret_hash) return false;
+  const candidateHash = hashSecret(candidateSecret);
+  const a = Buffer.from(app.client_secret_hash, "utf8");
+  const b = Buffer.from(candidateHash, "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function issueAuthCode(userId: string, clientId: string): string {
+  const map = getCodesMap();
+  const now = Date.now();
+  for (const [k, entry] of map.entries()) {
+    if (entry.expiresAt <= now) map.delete(k);
+  }
+  const code = `tkc_${crypto.randomBytes(20).toString("hex")}`;
+  map.set(code, {
+    code,
+    userId,
+    clientId,
+    expiresAt: now + 60_000,
+  });
+  return code;
+}
+
+export function consumeAuthCode(
+  code: string,
+  clientId: string,
+): { userId: string } | null {
+  const map = getCodesMap();
+  const entry = map.get(code);
+  if (!entry) return null;
+  map.delete(code);
+  if (entry.expiresAt <= Date.now() || entry.clientId !== clientId) {
+    return null;
+  }
+  return { userId: entry.userId };
+}
+
+export function filterAuthorByScopes(
+  author: AuthorRecord | null,
+  fallbackEmail: string | null | undefined,
+  userId: string,
+  scopes: string[],
+): Record<string, unknown> {
+  const allowed = new Set(scopes);
+  const payload: Record<string, unknown> = {
+    id: author?.auth_user_id || author?.id || userId,
+    author_id: author?.id || null,
+  };
+
+  if (allowed.has("profile:basic")) {
+    payload.name = author?.name || null;
+    payload.username = author?.username || null;
+    payload.image_url = author?.image_ref?.url || author?.image_url || null;
+    payload.role = author?.role || "reader";
+  }
+
+  if (allowed.has("profile:email")) {
+    payload.email = author?.email || fallbackEmail || null;
+  }
+
+  if (allowed.has("profile:bio")) {
+    payload.title = author?.title || null;
+    payload.bio = author?.bio || null;
+    payload.location = author?.location || null;
+    payload.lang = author?.lang || "en";
+  }
+
+  if (allowed.has("profile:social")) {
+    payload.external_link = author?.external_link || null;
+    payload.x_handle = author?.x_handle || null;
+    payload.github_handle = author?.github_handle || null;
+    payload.linkedin_handle = author?.linkedin_handle || null;
+  }
+
+  if (allowed.has("profile:admin")) {
+    payload.is_admin = Boolean(author?.is_admin);
+    payload.active = author?.active ?? true;
+  }
+
+  return payload;
+}
+
+export async function isOriginRegisteredByAnyApp(origin: string): Promise<boolean> {
+  try {
+    const parsedOrigin = new URL(origin).origin;
+    const apps = await listAllApps();
+    return apps.some(
+      (app) => app.is_active && app.allowed_origins.includes(parsedOrigin),
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function isRedirectRegisteredByAnyApp(rawUrl: string): Promise<boolean> {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    const apps = await listAllApps();
+    return apps.some((app) => {
+      if (!app.is_active) return false;
+      if (app.allowed_origins.includes(parsed.origin)) return true;
+      return app.redirect_uris.some((uri) => {
+        try {
+          const allowed = new URL(uri);
+          return (
+            allowed.origin === parsed.origin &&
+            (parsed.pathname === allowed.pathname ||
+              parsed.pathname.startsWith(allowed.pathname.replace(/\/+$/, "") + "/"))
+          );
+        } catch {
+          return false;
+        }
+      });
+    });
+  } catch {
+    return false;
+  }
+}
