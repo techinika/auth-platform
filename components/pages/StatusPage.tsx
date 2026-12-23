@@ -479,11 +479,17 @@ const StatusPage = () => {
         credentials: "include",
         body: formData,
       });
-      const data = await res.json();
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        author?: AuthorProfile;
+        asset?: { url?: string };
+      };
       if (!res.ok) {
         setProfileMsg({
           type: "error",
-          text: data.error || "Could not upload profile photo.",
+          text:
+            data.error ||
+            `Could not upload profile photo (HTTP ${res.status}).`,
         });
         return;
       }
@@ -514,11 +520,16 @@ const StatusPage = () => {
         method: "DELETE",
         credentials: "include",
       });
-      const data = await res.json();
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        author?: AuthorProfile;
+      };
       if (!res.ok) {
         setProfileMsg({
           type: "error",
-          text: data.error || "Could not remove profile photo.",
+          text:
+            data.error ||
+            `Could not remove profile photo (HTTP ${res.status}).`,
         });
         return;
       }

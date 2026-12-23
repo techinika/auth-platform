@@ -107,7 +107,14 @@ function resolveUploadWorkerOrigin(): string | null {
 
 export async function POST(req: Request) {
   if (!isTrustedMutationOrigin(req)) {
-    return NextResponse.json({ error: "Untrusted origin" }, { status: 403 });
+    return NextResponse.json(
+      {
+        error:
+          "Untrusted origin. Photo uploads must come from this auth app or an authorized techinika.com domain.",
+        source: "origin",
+      },
+      { status: 403 },
+    );
   }
 
   try {
@@ -202,23 +209,52 @@ export async function POST(req: Request) {
       method: "POST",
       headers: {
         "X-API-Key": workerApiKey,
+        Accept: "application/json",
       },
       body: workerForm,
       signal: AbortSignal.timeout(15000),
     });
 
-    const workerBody = (await workerRes.json().catch(() => ({}))) as {
+    const workerRawText = await workerRes.text().catch(() => "");
+    let workerBody: {
       url?: string;
       name?: string;
       error?: string;
-    };
+    } = {};
+    if (workerRawText) {
+      try {
+        const parsed = JSON.parse(workerRawText) as Record<string, unknown>;
+        workerBody = {
+          url: typeof parsed.url === "string" ? parsed.url : undefined,
+          name: typeof parsed.name === "string" ? parsed.name : undefined,
+          error: typeof parsed.error === "string" ? parsed.error : undefined,
+        };
+      } catch {
+        workerBody = {};
+      }
+    }
 
     if (!workerRes.ok || !workerBody.url || !isValidOptionalHttpUrl(workerBody.url)) {
+      const contentType = workerRes.headers.get("content-type") || "unknown";
+      console.error("Upload worker rejected request:", {
+        status: workerRes.status,
+        contentType,
+        hasJsonError: Boolean(workerBody.error),
+      });
+
+      let message = workerBody.error
+        ? `Upload service rejected the request (${workerRes.status}): ${workerBody.error}`
+        : `Upload service failed (${workerRes.status}).`;
+
+      if (workerRes.status === 403 && !workerBody.error) {
+        message =
+          "Upload service firewall rejected the request (403). Check upload worker WAF/Bot rules or API key configuration.";
+      }
+
       return NextResponse.json(
         {
-          error:
-            workerBody.error ||
-            `Upload service failed (${workerRes.status}).`,
+          error: message,
+          source: "upload_worker",
         },
         { status: workerRes.status >= 400 && workerRes.status < 500 ? workerRes.status : 502 },
       );
@@ -287,7 +323,14 @@ export async function POST(req: Request) {
 
 export async function DELETE(req: Request) {
   if (!isTrustedMutationOrigin(req)) {
-    return NextResponse.json({ error: "Untrusted origin" }, { status: 403 });
+    return NextResponse.json(
+      {
+        error:
+          "Untrusted origin. Photo changes must come from this auth app or an authorized techinika.com domain.",
+        source: "origin",
+      },
+      { status: 403 },
+    );
   }
 
   try {

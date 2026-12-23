@@ -7,6 +7,7 @@ export function isTechinikaHostname(hostname: string): boolean {
 
 export function getConfiguredOrigins(): string[] {
   const rawList = [
+    process.env.APP_URL,
     process.env.NEXT_PUBLIC_BASE_URL,
     process.env.NEXT_PUBLIC_AUTHOR_DASHBOARD_URL,
     process.env.NEXT_PUBLIC_ORG_DASHBOARD_URL,
@@ -112,6 +113,16 @@ export async function getCorsHeadersAsync(
   return headers;
 }
 
+function normalizeHostForProtocol(raw: string, protocol: string): string {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return "";
+  try {
+    return new URL(`${protocol}//${trimmed}`).host;
+  } catch {
+    return "";
+  }
+}
+
 export function isTrustedMutationOrigin(req: Request): boolean {
   const origin = req.headers.get("origin");
   if (!origin) {
@@ -122,8 +133,29 @@ export function isTrustedMutationOrigin(req: Request): boolean {
   }
   try {
     const parsed = new URL(origin);
-    const reqHost = req.headers.get("x-forwarded-host") || req.headers.get("host");
-    return Boolean(reqHost && parsed.host === reqHost);
+    const candidates = new Set<string>();
+
+    const forwardedHost = req.headers.get("x-forwarded-host");
+    if (forwardedHost) {
+      const firstForwarded = forwardedHost.split(",")[0];
+      const normalized = normalizeHostForProtocol(firstForwarded, parsed.protocol);
+      if (normalized) candidates.add(normalized);
+    }
+
+    const host = req.headers.get("host");
+    if (host) {
+      const normalized = normalizeHostForProtocol(host, parsed.protocol);
+      if (normalized) candidates.add(normalized);
+    }
+
+    try {
+      const reqUrlHost = new URL(req.url).host.toLowerCase();
+      if (reqUrlHost) candidates.add(reqUrlHost);
+    } catch {
+      // ignore malformed req.url
+    }
+
+    return candidates.has(parsed.host);
   } catch {
     return false;
   }
@@ -135,8 +167,11 @@ export function getCookieOptions(req: Request, maxAge: number) {
   const isHttps =
     isProduction || forwardedProto === "https" || req.url.startsWith("https://");
 
-  const hostHeader =
-    req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
+  const hostHeader = (
+    req.headers.get("x-forwarded-host") || req.headers.get("host") || ""
+  )
+    .split(",")[0]
+    .trim();
   const hostname = hostHeader.split(":")[0].toLowerCase();
 
   let domain: string | undefined;
@@ -175,7 +210,9 @@ export function getCanonicalBaseUrl(req: Request): string {
     req.headers.get("x-forwarded-host") ||
     req.headers.get("host") ||
     ""
-  ).trim();
+  )
+    .split(",")[0]
+    .trim();
   const hostname = forwardedHost.split(":")[0].toLowerCase();
   const proto =
     req.headers.get("x-forwarded-proto") === "https" || req.url.startsWith("https://")
