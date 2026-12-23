@@ -3,11 +3,11 @@ import crypto from "node:crypto";
 
 export const supabaseUrl = process.env.PROJECT_URL || process.env.SUPABASE_URL;
 export const supabaseAnonKey =
-  process.env.ANON_KEY || process.env.SUPABASE_PUBLISHABLE_KEY;
+  process.env.SUPABASE_PUBLISHABLE_KEY || process.env.ANON_KEY;
 export const serviceKey =
+  process.env.SUPABASE_SECRET_KEY ||
   process.env.SERVICE_ROLE_KEY ||
-  process.env.SERVICE_KEY ||
-  process.env.SUPABASE_SECRET_KEY;
+  process.env.SERVICE_KEY;
 
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
@@ -502,11 +502,25 @@ function createMockSupabaseClient(): SupabaseClient {
         },
 
         select() {
-          const filters: Array<{ col: string; val: string }> = [];
+          const filters: Array<{ col: string; val: string; ilike?: boolean }> = [];
           let orExpr: string | null = null;
+          const matchesFilters = (a: MockAuthor) => {
+            const eqFilters = filters.filter((f) => !f.ilike);
+            if (!matchAuthor(a, eqFilters, orExpr)) return false;
+            for (const f of filters.filter((x) => x.ilike)) {
+              const raw = String((a as unknown as Record<string, unknown>)[f.col] ?? "");
+              const needle = f.val.replace(/\\([%_\\])/g, "$1").toLowerCase();
+              if (raw.toLowerCase() !== needle) return false;
+            }
+            return true;
+          };
           const builder = {
             eq(column: string, value: string) {
               filters.push({ col: column, val: value });
+              return builder;
+            },
+            ilike(column: string, value: string) {
+              filters.push({ col: column, val: value, ilike: true });
               return builder;
             },
             or(expr: string) {
@@ -514,9 +528,7 @@ function createMockSupabaseClient(): SupabaseClient {
               return builder;
             },
             async single() {
-              const found = Array.from(store.authors.values()).find((a) =>
-                matchAuthor(a, filters, orExpr),
-              );
+              const found = Array.from(store.authors.values()).find(matchesFilters);
               if (!found) {
                 return {
                   data: null,
@@ -538,9 +550,7 @@ function createMockSupabaseClient(): SupabaseClient {
             },
             async maybeSingle() {
               const found =
-                Array.from(store.authors.values()).find((a) =>
-                  matchAuthor(a, filters, orExpr),
-                ) || null;
+                Array.from(store.authors.values()).find(matchesFilters) || null;
               if (!found) return { data: null, error: null };
               const refId =
                 typeof found.image_ref === "string"

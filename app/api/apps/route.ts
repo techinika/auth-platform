@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedContext } from "@/lib/session";
+import { isAuthorAdmin } from "@/lib/authors";
 import { isTrustedMutationOrigin } from "@/lib/origins";
 import {
   APP_SCOPES,
@@ -71,7 +72,7 @@ export async function GET(req: Request) {
     }
 
     const apps = await listAllApps();
-    const isAdmin = Boolean(ctx.author?.is_admin);
+    const isAdmin = isAuthorAdmin(ctx.author);
 
     const visibleApps = isAdmin
       ? apps.map((app) => ({
@@ -106,7 +107,7 @@ export async function POST(req: Request) {
     if (!ctx) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
-    if (!ctx.author?.is_admin) {
+    if (!isAuthorAdmin(ctx.author)) {
       return NextResponse.json(
         { error: "Administrator access required" },
         { status: 403 },

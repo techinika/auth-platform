@@ -393,24 +393,28 @@ const StatusPage = () => {
     setProfileMsg(null);
 
     try {
+      const profilePayload: Record<string, unknown> = {
+        name: editName,
+        username: editUsername,
+        title: editTitle,
+        bio: editBio,
+        location: editLocation,
+        lang: editLang,
+        image_url: editImageUrl,
+        external_link: editExternalLink,
+        x_handle: editXHandle,
+        github_handle: editGithubHandle,
+        linkedin_handle: editLinkedinHandle,
+      };
+      if (editRole !== (author?.role || "reader")) {
+        profilePayload.role = editRole;
+      }
+
       const res = await fetch("/api/user/update", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({
-          name: editName,
-          username: editUsername,
-          title: editTitle,
-          bio: editBio,
-          location: editLocation,
-          lang: editLang,
-          image_url: editImageUrl,
-          external_link: editExternalLink,
-          x_handle: editXHandle,
-          github_handle: editGithubHandle,
-          linkedin_handle: editLinkedinHandle,
-          role: editRole,
-        }),
+        body: JSON.stringify(profilePayload),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -873,7 +877,10 @@ const StatusPage = () => {
     }
   };
 
-  const isAdmin = Boolean(author?.is_admin) || appsIsAdmin;
+  const isAdmin =
+    Boolean(author?.is_admin) ||
+    author?.role?.trim().toLowerCase() === "admin" ||
+    appsIsAdmin;
   const effectiveTab: ConsoleTab = !isAdmin && activeTab === "apps" ? "overview" : activeTab;
 
   const filteredApps = useMemo(() => {

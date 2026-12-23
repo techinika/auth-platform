@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCookieOptions, getCorsHeadersAsync } from "@/lib/origins";
 import { getAuthenticatedContext } from "@/lib/session";
+import { isAuthorAdmin } from "@/lib/authors";
 import { filterAuthorByScopes, getAppByClientId } from "@/lib/apps-store";
 
 export async function OPTIONS(req: Request) {
@@ -57,7 +58,7 @@ export async function GET(req: Request) {
         email: author?.email || ctx.user.email || null,
         username: author?.username || null,
         role,
-        isAdmin: Boolean(author?.is_admin),
+        isAdmin: isAuthorAdmin(author),
         isActive: author?.active ?? true,
         name: author?.name || null,
         profilePicture,

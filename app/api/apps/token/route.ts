@@ -105,7 +105,10 @@ export async function POST(req: Request) {
         );
       }
       userId = data.user.id;
-      userEmail = data.user.email;
+      userEmail = (data.user as { email_confirmed_at?: string | null })
+        .email_confirmed_at
+        ? data.user.email
+        : undefined;
     } else {
       return NextResponse.json(
         { error: "Provide either code or access_token" },
@@ -113,7 +116,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const { author } = await findAuthorByAuthUserId(userId);
+    const { author } = await findAuthorByAuthUserId(userId, userEmail);
     if (author && author.active === false) {
       return NextResponse.json(
         { error: "Account is inactive" },

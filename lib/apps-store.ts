@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { isSupabaseConfigured, supabaseAdmin } from "@/supabase/supabase";
-import type { AuthorRecord } from "./authors";
+import { isAuthorAdmin, type AuthorRecord } from "./authors";
 
 export const APP_SCOPES = [
   {
@@ -662,7 +662,7 @@ export function filterAuthorByScopes(
   }
 
   if (allowed.has("profile:admin")) {
-    payload.is_admin = Boolean(author?.is_admin);
+    payload.is_admin = isAuthorAdmin(author);
     payload.active = author?.active ?? true;
   }
 

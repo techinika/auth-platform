@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedContext } from "@/lib/session";
+import { isAuthorAdmin } from "@/lib/authors";
 import { isTrustedMutationOrigin } from "@/lib/origins";
 import {
   VALID_SCOPE_IDS,
@@ -13,7 +14,7 @@ import {
 function canManageApp(
   ctx: NonNullable<Awaited<ReturnType<typeof getAuthenticatedContext>>>,
 ): boolean {
-  return Boolean(ctx.author?.is_admin);
+  return isAuthorAdmin(ctx.author);
 }
 
 export async function PATCH(

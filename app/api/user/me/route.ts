@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCookieOptions, getCorsHeadersAsync } from "@/lib/origins";
 import { getAuthenticatedContext } from "@/lib/session";
+import { isAuthorAdmin } from "@/lib/authors";
 
 export async function OPTIONS(req: Request) {
   return new NextResponse(null, {
@@ -25,6 +26,7 @@ export async function GET(req: Request) {
       {
         user: ctx.user,
         author: ctx.author,
+        isAdmin: isAuthorAdmin(ctx.author),
       },
       { headers: corsHeaders },
     );

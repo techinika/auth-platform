@@ -53,7 +53,12 @@ export async function POST(req: Request) {
     );
   }
 
-  const { author } = await findAuthorByAuthUserId(data.user.id);
+  const verifiedEmail =
+    (data.user as { email_confirmed_at?: string | null }).email_confirmed_at &&
+    data.user.email
+      ? data.user.email
+      : null;
+  const { author } = await findAuthorByAuthUserId(data.user.id, verifiedEmail);
   if (author && author.active === false) {
     if (data.session?.access_token) {
       await supabaseAdmin.auth.admin

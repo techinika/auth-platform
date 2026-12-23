@@ -65,7 +65,19 @@ export async function getAuthenticatedContext(
     return null;
   }
 
-  const { author } = await findAuthorByAuthUserId(user.id);
+  const verifiedEmail =
+    (user as { email_confirmed_at?: string | null }).email_confirmed_at &&
+    user.email
+      ? user.email
+      : null;
+
+  const { author, error: authorError } = await findAuthorByAuthUserId(
+    user.id,
+    verifiedEmail,
+  );
+  if (authorError) {
+    console.error("Failed to resolve author profile:", authorError.message);
+  }
   if (author && author.active === false) {
     return null;
   }

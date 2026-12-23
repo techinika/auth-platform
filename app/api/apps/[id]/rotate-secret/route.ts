@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedContext } from "@/lib/session";
+import { isAuthorAdmin } from "@/lib/authors";
 import { isTrustedMutationOrigin } from "@/lib/origins";
 import { getAppById, rotateAppSecretRecord, toPublicApp } from "@/lib/apps-store";
 
@@ -17,7 +18,7 @@ export async function POST(
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
 
-    if (!ctx.author?.is_admin) {
+    if (!isAuthorAdmin(ctx.author)) {
       return NextResponse.json(
         { error: "Administrator access required" },
         { status: 403 },
